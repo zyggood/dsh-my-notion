@@ -13,6 +13,7 @@ import zh from '../locale/zh.json'
 
 import { notionApi } from './api'
 import { DatabaseView } from './components/DatabaseView'
+import { DataPortabilityModal } from './components/DataPortabilityModal'
 import { NotionEditor } from './components/NotionEditor'
 import { generateId } from './components/PropertyCell'
 import { QuickSwitcher } from './components/QuickSwitcher'
@@ -114,13 +115,14 @@ interface WorkspaceTopbarLeadingProps {
   onBindWorkspace: (ws: WorkspaceEntry) => void
   onCreateSpace: () => void
   onOpenTrash: () => void
+  onOpenPortability: () => void
 }
 
 function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element {
   const {
     t, drawerPinned, drawerOpen, onToggleDrawer,
     spaces, activeSpace, unboundWorkspaces, showCrumbSep = false,
-    onSelectSpace, onBindWorkspace, onCreateSpace, onOpenTrash,
+    onSelectSpace, onBindWorkspace, onCreateSpace, onOpenTrash, onOpenPortability,
   } = props
 
   const [menuOpen, setMenuOpen] = useState(false)
@@ -274,6 +276,19 @@ function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element
             <span className="mn-menu-icon">🗑️</span>
             <span className="mn-menu-item-label">{t('sidebar.trash')}</span>
           </button>
+          <div className="mn-menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="mn-menu-item"
+            onClick={() => {
+              setMenuOpen(false)
+              onOpenPortability()
+            }}
+          >
+            <span className="mn-menu-icon">💾</span>
+            <span className="mn-menu-item-label">{t('port.menuEntry')}</span>
+          </button>
         </div>,
         document.body,
       )}
@@ -287,10 +302,11 @@ interface WorkspaceTopbarActionsProps {
   onOpenSearch: () => void
   onCreatePage: () => void
   onCreateDatabase: (template: DatabaseTemplate) => void
+  onOpenPortability: () => void
 }
 
 function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element {
-  const { t, disabled = false, onOpenSearch, onCreatePage, onCreateDatabase } = props
+  const { t, disabled = false, onOpenSearch, onCreatePage, onCreateDatabase, onOpenPortability } = props
   const [menuOpen, setMenuOpen] = useState(false)
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 44, left: 0 })
   const btnRef = useRef<HTMLButtonElement | null>(null)
@@ -418,6 +434,19 @@ function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element
             <span className="mn-menu-icon">▦</span>
             <span className="mn-menu-item-label">{t('topbar.newNotesDb')}</span>
           </button>
+          <div className="mn-menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="mn-menu-item"
+            onClick={() => {
+              setMenuOpen(false)
+              onOpenPortability()
+            }}
+          >
+            <span className="mn-menu-icon">💾</span>
+            <span className="mn-menu-item-label">{t('port.menuEntry')}</span>
+          </button>
         </div>,
         document.body,
       )}
@@ -466,6 +495,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
 
   const [spaceModal, setSpaceModal] = useState<{ mode: 'create' | 'edit'; space?: SpaceItem } | null>(null)
   const [trashOpen, setTrashOpen] = useState(false)
+  const [portabilityOpen, setPortabilityOpen] = useState(false)
   const [trashItems, setTrashItems] = useState<PageMeta[]>([])
   const [trashLoading, setTrashLoading] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
@@ -1027,6 +1057,28 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     }
   }
 
+  const handleImportMarkdown = useCallback(async (opts: any) => {
+    const res = await notionApi.importMarkdown(opts)
+    if (res.ok) {
+      try {
+        // Refresh the shell lists so imported pages show up immediately; the
+        // existing onTreeSync effect then republishes them to FooterTreeStore.
+        const [data, dbList] = await Promise.all([
+          notionApi.bootstrap(),
+          dbApi.list().catch(() => [] as DatabaseListItem[]),
+        ])
+        setSpaces(data.spaces)
+        setPages(data.pages)
+        setWorkspaces(data.workspaces)
+        setActiveHints(data.activeWorkspaceHints)
+        setAvailableDatabases(dbList)
+      } catch {
+        // The import already succeeded; a refresh hiccup must not report failure.
+      }
+    }
+    return res
+  }, [])
+
   const handleDeleteSpace = async (space: SpaceItem) => {
     try {
       await notionApi.deleteSpace(space.id)
@@ -1076,6 +1128,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       onBindWorkspace={ws => void handleBindAndOpenWorkspace(ws)}
       onCreateSpace={() => setSpaceModal({ mode: 'create' })}
       onOpenTrash={handleOpenTrash}
+      onOpenPortability={() => setPortabilityOpen(true)}
     />
   )
 
@@ -1090,6 +1143,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       onCreateDatabase={(tpl) => {
         if (targetSpaceId) void handleCreateDatabase(targetSpaceId, null, tpl)
       }}
+      onOpenPortability={() => setPortabilityOpen(true)}
     />
   )
 
@@ -1310,6 +1364,20 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
           workspaces={workspaces}
           onClose={() => setSpaceModal(null)}
           onSubmit={data => void handleSpaceSubmit(data)}
+        />
+      )}
+
+      {portabilityOpen && (
+        <DataPortabilityModal
+          spaces={spaces}
+          activeSpaceId={activeSpaceId}
+          activePageId={selectedPageId}
+          t={t}
+          onClose={() => setPortabilityOpen(false)}
+          onExport={opts => notionApi.exportFolder(opts)}
+          onSyncMirror={opts => notionApi.syncMirror(opts)}
+          onImportMarkdown={handleImportMarkdown}
+          onCreateBackup={opts => notionApi.createBackup(opts)}
         />
       )}
 

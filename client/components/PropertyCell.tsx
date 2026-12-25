@@ -46,6 +46,8 @@ export const PROPERTY_TYPE_META: Record<
   created_time: { icon: '◷', label: 'Created time', editable: false },
   updated_time: { icon: '↻', label: 'Updated time', editable: false },
   ai_autofill: { icon: '✦', label: 'AI autofill', editable: false },
+  formula: { icon: 'ƒx', label: 'Formula', editable: false },
+  rollup: { icon: '∑', label: 'Rollup', editable: false },
 }
 
 export function getPropertyTypeLabel(type: PropertyType, t?: TFn): string {
@@ -137,6 +139,8 @@ export function formatNumberValue(
 
 export function getDefaultOperators(type: PropertyType): FilterOp[] {
   switch (type) {
+    case 'formula':
+    case 'rollup':
     case 'number':
       return ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'is_empty', 'is_not_empty']
     case 'checkbox':
@@ -154,6 +158,60 @@ export function getDefaultOperators(type: PropertyType): FilterOp[] {
     default:
       return ['contains', 'not_contains', 'eq', 'neq', 'is_empty', 'is_not_empty']
   }
+}
+
+/**
+ * Format a computed formula/rollup value for a read-only cell.
+ */
+function formatComputedValue(
+  value: unknown,
+  numberFormat?: PropertyDefinition['numberFormat'],
+): { text: string; empty: boolean; error: boolean } {
+  if (value === null || value === undefined || value === '') {
+    return { text: '—', empty: true, error: false }
+  }
+  if (typeof value === 'string' && value.startsWith('#ERR:')) {
+    return { text: value, empty: false, error: true }
+  }
+  if (typeof value === 'number') {
+    return { text: formatNumberValue(value, numberFormat), empty: false, error: false }
+  }
+  if (typeof value === 'boolean') {
+    return { text: value ? '✓' : '✗', empty: false, error: false }
+  }
+  if (value instanceof Date) {
+    const iso = Number.isNaN(value.getTime()) ? '' : value.toISOString()
+    return iso
+      ? { text: formatDateValue(iso), empty: false, error: false }
+      : { text: '—', empty: true, error: false }
+  }
+  if (Array.isArray(value)) {
+    const parts = value
+      .map(item => formatComputedValue(item, numberFormat))
+      .filter(part => !part.empty)
+      .map(part => part.text)
+    return parts.length > 0
+      ? { text: parts.join(', '), empty: false, error: false }
+      : { text: '—', empty: true, error: false }
+  }
+  if (typeof value === 'object') {
+    if ('start' in value) {
+      const start = (value as { start?: unknown }).start
+      if (typeof start === 'string' && start.trim()) {
+        return { text: formatDateValue(start), empty: false, error: false }
+      }
+    }
+    try {
+      return { text: JSON.stringify(value), empty: false, error: false }
+    } catch {
+      return { text: String(value), empty: false, error: false }
+    }
+  }
+  const text = String(value)
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) {
+    return { text: formatDateValue(text), empty: false, error: false }
+  }
+  return { text, empty: false, error: false }
 }
 
 export function getFilterOpLabel(op: FilterOp, t?: TFn): string {
@@ -335,7 +393,9 @@ export function PropertyCell({
     readOnly ||
     property.type === 'created_time' ||
     property.type === 'updated_time' ||
-    property.type === 'ai_autofill'
+    property.type === 'ai_autofill' ||
+    property.type === 'formula' ||
+    property.type === 'rollup'
 
   const closePopover = useCallback(() => {
     setPopoverOpen(false)
@@ -532,6 +592,27 @@ export function PropertyCell({
             {tx('db.open', 'Open')}
           </button>
         )}
+      </div>
+    )
+  }
+
+  // ---- Formula / Rollup (computed, read-only) -----------------------------
+  if (property.type === 'formula' || property.type === 'rollup') {
+    const formatted = formatComputedValue(value, property.numberFormat)
+    return (
+      <div
+        ref={cellRef}
+        className={`mn-db-cell readonly${compact ? ' compact' : ''}`}
+        title={formatted.error ? formatted.text : undefined}
+      >
+        <span
+          className={`mn-db-cell-text${formatted.empty ? ' muted' : ''}`}
+          style={formatted.error
+            ? { color: '#dc2626', fontSize: 12.5 }
+            : { fontSize: 12.5 }}
+        >
+          {formatted.text}
+        </span>
       </div>
     )
   }

@@ -11,6 +11,46 @@ import type {
   UploadResult,
 } from './types'
 
+export type ApiEnvelope<T> =
+  | { ok: true; value: T }
+  | { ok: false; error: { code: string; message: string } }
+
+export interface ExportFolderResult {
+  targetDir: string
+  filesWritten: number
+  assetsCopied: number
+  pagesExported: number
+  databasesExported: number
+}
+
+export interface SyncMirrorResult {
+  targetDir: string
+  written: number
+  unchanged: number
+  pruned: number
+  manifestPath: string
+}
+
+export interface ImportMarkdownResult {
+  importedPages: number
+  assetsImported: number
+  skipped: number
+}
+
+export interface CreateBackupResult {
+  backupDir: string
+  manifestPath: string
+  manifest: {
+    version: number
+    createdAt: string
+    sqliteSha256: string
+    spaceCount: number
+    pageCount: number
+    assetCount: number
+    assets: Array<{ path: string; sha256?: string; size?: number }>
+  }
+}
+
 async function postJson<T>(path: string, body: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, {
     method: 'POST',
@@ -26,6 +66,43 @@ async function postJson<T>(path: string, body: Record<string, unknown> = {}, sig
     throw new Error(envelope.error?.message || envelope.error?.code || `HTTP ${res.status}`)
   }
   return envelope.value as T
+}
+
+/**
+ * Like {@link postJson}, but resolves the raw envelope so callers can render
+ * host errors (`{ ok: false, error }`) instead of catching exceptions.
+ */
+async function postEnvelope<T>(path: string, body: Record<string, unknown> = {}): Promise<ApiEnvelope<T>> {
+  try {
+    const res = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const envelope = await res.json().catch(() => null)
+    if (!envelope || typeof envelope !== 'object') {
+      return { ok: false, error: { code: 'invalid-response', message: `HTTP ${res.status}` } }
+    }
+    if (envelope.ok) {
+      return { ok: true, value: envelope.value as T }
+    }
+    const error = (envelope as { error?: { code?: unknown; message?: unknown } }).error
+    return {
+      ok: false,
+      error: {
+        code: typeof error?.code === 'string' ? error.code : 'request-failed',
+        message: typeof error?.message === 'string' ? error.message : `HTTP ${res.status}`,
+      },
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      error: {
+        code: 'network-error',
+        message: error instanceof Error ? error.message : String(error),
+      },
+    }
+  }
 }
 
 export const notionApi = {
@@ -122,5 +199,33 @@ export const notionApi = {
       throw new Error(envelope?.error?.message || `Upload failed (${res.status})`)
     }
     return envelope.value as UploadResult
+  },
+
+  exportFolder(input: {
+    scope: 'page' | 'space' | 'all'
+    pageId?: string | null
+    spaceId?: string | null
+    targetDir: string
+    includeAssets?: boolean
+  }) {
+    return postEnvelope<ExportFolderResult>('/api/dsh-my-notion/portability/export', input)
+  },
+
+  syncMirror(input: {
+    scope: 'page' | 'space' | 'all'
+    pageId?: string | null
+    spaceId?: string | null
+    targetDir: string
+    includeAssets?: boolean
+  }) {
+    return postEnvelope<SyncMirrorResult>('/api/dsh-my-notion/portability/mirror', input)
+  },
+
+  importMarkdown(input: { spaceId: string; parentId?: string | null; sourceDir: string }) {
+    return postEnvelope<ImportMarkdownResult>('/api/dsh-my-notion/portability/import', input)
+  },
+
+  createBackup(input: { targetDir: string }) {
+    return postEnvelope<CreateBackupResult>('/api/dsh-my-notion/portability/backup', input)
   },
 }

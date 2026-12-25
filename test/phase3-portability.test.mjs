@@ -1,0 +1,811 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import { createBackup, inspectBackup, validateBackupIntegrity } from '../lib/backup.js'
+import { exportToFolder, sanitizeSegment, syncMirror } from '../lib/export-mirror.js'
+import { importMarkdownFolder, markdownToDoc, parseFrontmatter } from '../lib/import-markdown.js'
+import { createNotionStore } from '../lib/store.js'
+
+let tmpRoot
+let store
+
+beforeEach(() => {
+  tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'dsh-my-notion-phase3-'))
+  store = createNotionStore(path.join(tmpRoot, 'data'))
+})
+
+afterEach(() => {
+  store?.close()
+  store = null
+  if (tmpRoot) {
+    rmSync(tmpRoot, { recursive: true, force: true })
+    tmpRoot = null
+  }
+})
+
+function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+function writeText(filePath, text) {
+  mkdirSync(path.dirname(filePath), { recursive: true })
+  writeFileSync(filePath, text, 'utf8')
+}
+
+function writeBytes(filePath, bytes) {
+  mkdirSync(path.dirname(filePath), { recursive: true })
+  writeFileSync(filePath, bytes)
+}
+
+function walkFiles(root, current = root, out = []) {
+  if (!existsSync(root)) return out
+  for (const entry of readdirSync(current, { withFileTypes: true })) {
+    const fullPath = path.join(current, entry.name)
+    if (entry.isDirectory()) {
+      walkFiles(root, fullPath, out)
+    } else if (entry.isFile()) {
+      out.push(path.relative(root, fullPath).split(path.sep).join('/'))
+    }
+  }
+  return out.sort()
+}
+
+function findAll(nodes, predicate, out = []) {
+  if (!Array.isArray(nodes)) return out
+  for (const node of nodes) {
+    if (!node || typeof node !== 'object') continue
+    if (predicate(node)) out.push(node)
+    if (Array.isArray(node.content)) findAll(node.content, predicate, out)
+  }
+  return out
+}
+
+function parseCsv(text) {
+  const rows = []
+  let row = []
+  let field = ''
+  let inQuotes = false
+
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]
+    if (inQuotes) {
+      if (char === '"' && text[i + 1] === '"') {
+        field += '"'
+        i += 1
+      } else if (char === '"') {
+        inQuotes = false
+      } else {
+        field += char
+      }
+      continue
+    }
+    if (char === '"') {
+      inQuotes = true
+    } else if (char === ',') {
+      row.push(field)
+      field = ''
+    } else if (char === '\r' || char === '\n') {
+      if (char === '\r' && text[i + 1] === '\n') i += 1
+      row.push(field)
+      field = ''
+      rows.push(row)
+      row = []
+    } else {
+      field += char
+    }
+  }
+  if (field !== '' || row.length > 0) {
+    row.push(field)
+    rows.push(row)
+  }
+  return rows
+}
+
+function makeDoc(content) {
+  return { type: 'doc', content }
+}
+
+function textDoc(text) {
+  return makeDoc([{ type: 'paragraph', content: [{ type: 'text', text }] }])
+}
+
+describe('sanitizeSegment', () => {
+  it('removes Windows-illegal characters and trailing dots/spaces', () => {
+    assert.equal(sanitizeSegment('a<>:"/\\|?*b'), 'ab')
+    assert.equal(sanitizeSegment('control\u0000\u0001\u001fname'), 'controlname')
+    assert.equal(sanitizeSegment('name...   '), 'name')
+    assert.equal(sanitizeSegment('   '), 'untitled')
+    assert.equal(sanitizeSegment('..'), 'untitled')
+    assert.equal(sanitizeSegment(''), 'untitled')
+  })
+
+  it('prefixes Windows reserved base names, including before an extension', () => {
+    for (const name of ['CON', 'prn', 'AUX', 'NUL', 'COM1', 'com9', 'LPT1', 'lpt9']) {
+      assert.equal(sanitizeSegment(name), `_${name}`)
+      assert.equal(sanitizeSegment(`${name}.txt`), `_${name}.txt`)
+    }
+    assert.equal(sanitizeSegment('CONSOLE.md'), 'CONSOLE.md')
+    assert.equal(sanitizeSegment('COM0.md'), 'COM0.md')
+  })
+})
+
+describe('exportToFolder', () => {
+  it('exports one page subtree with frontmatter, relative asset links, and copied assets', () => {
+    const space = store.createSpace({ name: 'Export Space', icon: '📦' })
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 4, 5, 6, 7])
+    const saved = store.saveAsset(png, 'image/png')
+    assert.equal(saved.ok, true)
+    const assetId = saved.value.assetId
+    const assetUrl = `/api/dsh-my-notion/asset?download=1&id=${encodeURIComponent(assetId)}`
+    const assetLink = `/api/dsh-my-notion/asset?id=${encodeURIComponent(assetId)}&inline=1`
+
+    const parent = store.createPage({
+      spaceId: space.id,
+      title: 'Parent: "Notes" <draft>',
+      contentJson: makeDoc([
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Overview' }] },
+        {
+          type: 'paragraph',
+          content: [
+            { type: 'text', text: 'Download the ' },
+            { type: 'text', text: 'asset', marks: [{ type: 'link', attrs: { href: assetLink } }] },
+          ],
+        },
+        { type: 'image', attrs: { src: assetUrl, alt: 'diagram' } },
+      ]),
+    })
+    const child = store.createPage({
+      spaceId: space.id,
+      parentId: parent.id,
+      title: 'Child Page',
+      contentJson: textDoc('Child body'),
+    })
+
+    const targetDir = path.join(tmpRoot, 'single-page-export')
+    const result = exportToFolder(store, {
+      scope: 'page',
+      pageId: parent.id,
+      targetDir,
+      includeAssets: true,
+    })
+
+    assert.equal(result.ok, true)
+    assert.equal(result.value.pagesExported, 2)
+    assert.equal(result.value.databasesExported, 0)
+    assert.equal(result.value.assetsCopied, 1)
+    assert.equal(result.value.filesWritten, 3)
+    assert.deepEqual(walkFiles(targetDir), [
+      `Parent Notes draft.md`,
+      `Parent Notes draft/Child Page.md`,
+      `assets/${assetId}`,
+    ].sort())
+
+    const parentMarkdown = readFileSync(path.join(targetDir, 'Parent Notes draft.md'), 'utf8')
+    const parsed = parseFrontmatter(parentMarkdown)
+    assert.equal(parsed.meta.id, parent.id)
+    assert.equal(parsed.meta.title, 'Parent: "Notes" <draft>')
+    assert.equal(parsed.meta.space, 'Export Space')
+    assert.equal(parsed.meta.icon, null)
+    assert.match(parentMarkdown, /^---\n/)
+    assert.ok(parentMarkdown.includes('createdAt:'))
+    assert.ok(parentMarkdown.includes('updatedAt:'))
+    assert.ok(parsed.body.includes('## Overview'))
+    assert.ok(parsed.body.includes('![diagram](assets/' + assetId + ')'))
+    assert.ok(parsed.body.includes(`[asset](assets/${assetId})`))
+    assert.equal(parsed.body.includes('/api/dsh-my-notion/asset'), false)
+
+    const childMarkdown = readFileSync(path.join(targetDir, 'Parent Notes draft', 'Child Page.md'), 'utf8')
+    assert.ok(childMarkdown.includes(`assets/${assetId}`) === false)
+    assert.ok(childMarkdown.includes('Child body'))
+    assert.deepEqual(readFileSync(path.join(targetDir, 'assets', assetId)), png)
+    assert.equal(store.getPageRaw(child.id).parentId, parent.id)
+  })
+
+  it('exports a space and all spaces with nested folder hierarchy', () => {
+    const work = store.createSpace({ name: 'Work Space', icon: '💼' })
+    const project = store.createPage({
+      spaceId: work.id,
+      title: 'Project',
+      contentJson: textDoc('Project body'),
+    })
+    store.createPage({
+      spaceId: work.id,
+      parentId: project.id,
+      title: 'Design',
+      contentJson: textDoc('Design body'),
+    })
+
+    const spaceDir = path.join(tmpRoot, 'space-export')
+    const spaceResult = exportToFolder(store, {
+      scope: 'space',
+      spaceId: work.id,
+      targetDir: spaceDir,
+      includeAssets: false,
+    })
+    assert.equal(spaceResult.ok, true)
+    assert.equal(spaceResult.value.pagesExported, 2)
+    assert.deepEqual(walkFiles(spaceDir), [
+      'Project.md',
+      'Project/Design.md',
+    ])
+
+    const allDir = path.join(tmpRoot, 'all-export')
+    const allResult = exportToFolder(store, {
+      scope: 'all',
+      targetDir: allDir,
+      includeAssets: false,
+    })
+    assert.equal(allResult.ok, true)
+    assert.equal(allResult.value.pagesExported, 3)
+    const allFiles = walkFiles(allDir)
+    assert.ok(allFiles.includes('Work Space/Project.md'))
+    assert.ok(allFiles.includes('Work Space/Project/Design.md'))
+    assert.ok(allFiles.includes('Personal/Welcome to My Notion.md'))
+  })
+
+  it('deduplicates sibling filenames deterministically', () => {
+    const space = store.createSpace({ name: 'Collisions', icon: '📁' })
+    store.createPage({ spaceId: space.id, title: 'Duplicate: Page*', contentJson: textDoc('one') })
+    store.createPage({ spaceId: space.id, title: 'Duplicate Page?', contentJson: textDoc('two') })
+    store.createPage({ spaceId: space.id, title: 'Duplicate "Page"', contentJson: textDoc('three') })
+
+    const targetDir = path.join(tmpRoot, 'collision-export')
+    const result = exportToFolder(store, {
+      scope: 'space',
+      spaceId: space.id,
+      targetDir,
+      includeAssets: false,
+    })
+    assert.equal(result.ok, true)
+    assert.deepEqual(walkFiles(targetDir), [
+      'Duplicate Page (2).md',
+      'Duplicate Page (3).md',
+      'Duplicate Page.md',
+    ])
+    assert.ok(readFileSync(path.join(targetDir, 'Duplicate Page.md'), 'utf8').includes('one'))
+    assert.ok(readFileSync(path.join(targetDir, 'Duplicate Page (2).md'), 'utf8').includes('two'))
+    assert.ok(readFileSync(path.join(targetDir, 'Duplicate Page (3).md'), 'utf8').includes('three'))
+  })
+
+  it('exports a database page as Markdown plus an RFC 4180 CSV sibling', () => {
+    const space = store.createSpace({ name: 'Databases', icon: '🗃️' })
+    const created = store.createDatabase({
+      spaceId: space.id,
+      title: 'CSV Database',
+      template: 'blank',
+    })
+    assert.equal(created.ok, true)
+    const database = created.value.database
+    const rowTitle = 'Comma, "quote"\nline'
+    const rowText = 'alpha, "beta"\nline'
+    const row = store.createDatabaseRow({
+      databaseId: database.id,
+      title: rowTitle,
+      properties: {
+        text: rowText,
+        done: true,
+      },
+    })
+    assert.equal(row.ok, true)
+
+    const targetDir = path.join(tmpRoot, 'database-export')
+    const result = exportToFolder(store, {
+      scope: 'space',
+      spaceId: space.id,
+      targetDir,
+      includeAssets: false,
+    })
+    assert.equal(result.ok, true)
+    assert.equal(result.value.databasesExported, 1)
+    assert.ok(walkFiles(targetDir).includes('CSV Database.md'))
+    assert.ok(walkFiles(targetDir).includes('CSV Database.csv'))
+
+    const markdown = readFileSync(path.join(targetDir, 'CSV Database.md'), 'utf8')
+    assert.equal(parseFrontmatter(markdown).meta.title, 'CSV Database')
+
+    const csvText = readFileSync(path.join(targetDir, 'CSV Database.csv'), 'utf8')
+    assert.ok(csvText.includes('"Comma, ""quote""\nline"'))
+    assert.ok(csvText.includes('"alpha, ""beta""\nline"'))
+    const rows = parseCsv(csvText)
+    assert.deepEqual(rows[0], ['Title', 'Text', 'Select', 'Date', 'Done'])
+    assert.equal(rows.length, 2)
+    assert.deepEqual(rows[1], [rowTitle, rowText, '', '', 'true'])
+  })
+
+  it('rejects invalid scopes, missing identifiers, and root/empty targets', () => {
+    assert.equal(exportToFolder(store, { scope: 'bogus', targetDir: path.join(tmpRoot, 'x') }).ok, false)
+    assert.equal(exportToFolder(store, { scope: 'page', targetDir: path.join(tmpRoot, 'x') }).ok, false)
+    assert.equal(exportToFolder(store, { scope: 'space', targetDir: path.join(tmpRoot, 'x') }).ok, false)
+    assert.equal(exportToFolder(store, { scope: 'all', targetDir: '' }).ok, false)
+    assert.equal(exportToFolder(store, {
+      scope: 'all',
+      targetDir: path.parse(tmpRoot).root,
+    }).ok, false)
+    assert.equal(exportToFolder(store, {
+      scope: 'all',
+      targetDir: '/etc/dsh-my-notion-export-test',
+    }).error.code, 'unsafe-target-dir')
+  })
+})
+
+describe('syncMirror', () => {
+  it('writes a manifest, skips unchanged files, prunes stale files/dirs, and preserves user files', () => {
+    const space = store.createSpace({ name: 'Mirror', icon: '🪞' })
+    const parent = store.createPage({
+      spaceId: space.id,
+      title: 'Mirror Root',
+      contentJson: textDoc('root body'),
+    })
+    const child = store.createPage({
+      spaceId: space.id,
+      parentId: parent.id,
+      title: 'Old Child',
+      contentJson: textDoc('child body'),
+    })
+    const targetDir = path.join(tmpRoot, 'mirror-target')
+    mkdirSync(targetDir, { recursive: true })
+    writeText(path.join(targetDir, 'keep-me.txt'), 'unrelated user content')
+
+    const first = syncMirror(store, {
+      scope: 'space',
+      spaceId: space.id,
+      targetDir,
+      includeAssets: false,
+    })
+    assert.equal(first.ok, true)
+    assert.equal(first.value.written, 2)
+    assert.equal(first.value.unchanged, 0)
+    assert.equal(first.value.pruned, 0)
+    assert.equal(existsSync(first.value.manifestPath), true)
+    assert.equal(readFileSync(path.join(targetDir, 'Mirror Root.md'), 'utf8').includes('root body'), true)
+    assert.equal(existsSync(path.join(targetDir, 'Mirror Root', 'Old Child.md')), true)
+
+    const manifest = JSON.parse(readFileSync(first.value.manifestPath, 'utf8'))
+    assert.equal(manifest.version, 1)
+    for (const digest of Object.values(manifest.files)) {
+      assert.match(String(digest), /^[a-f0-9]{64}$/)
+    }
+    assert.equal(Object.keys(manifest.files).some(file => file === 'keep-me.txt'), false)
+
+    const second = syncMirror(store, {
+      scope: 'space',
+      spaceId: space.id,
+      targetDir,
+      includeAssets: false,
+    })
+    assert.equal(second.ok, true)
+    assert.equal(second.value.written, 0)
+    assert.equal(second.value.unchanged, 2)
+    assert.equal(second.value.pruned, 0)
+    assert.equal(readFileSync(path.join(targetDir, 'keep-me.txt'), 'utf8'), 'unrelated user content')
+
+    store.savePage(child.id, { title: 'Renamed Child' })
+    const renamed = syncMirror(store, {
+      scope: 'space',
+      spaceId: space.id,
+      targetDir,
+      includeAssets: false,
+    })
+    assert.equal(renamed.ok, true)
+    assert.equal(renamed.value.written, 1)
+    assert.equal(renamed.value.pruned, 1)
+    assert.equal(existsSync(path.join(targetDir, 'Mirror Root', 'Old Child.md')), false)
+    assert.equal(existsSync(path.join(targetDir, 'Mirror Root', 'Renamed Child.md')), true)
+    assert.equal(existsSync(path.join(targetDir, 'keep-me.txt')), true)
+
+    store.trashPage(child.id)
+    const trashed = syncMirror(store, {
+      scope: 'space',
+      spaceId: space.id,
+      targetDir,
+      includeAssets: false,
+    })
+    assert.equal(trashed.ok, true)
+    assert.equal(trashed.value.pruned, 1)
+    assert.equal(existsSync(path.join(targetDir, 'Mirror Root', 'Renamed Child.md')), false)
+    assert.equal(existsSync(path.join(targetDir, 'Mirror Root')), false)
+    assert.equal(existsSync(path.join(targetDir, 'keep-me.txt')), true)
+
+    const traversalTarget = path.join(tmpRoot, 'outside.txt')
+    writeText(traversalTarget, 'must survive')
+    const currentManifest = JSON.parse(readFileSync(trashed.value.manifestPath, 'utf8'))
+    currentManifest.files['../outside.txt'] = sha256(Buffer.from('must survive'))
+    writeText(trashed.value.manifestPath, JSON.stringify(currentManifest))
+    const traversalSync = syncMirror(store, {
+      scope: 'space',
+      spaceId: space.id,
+      targetDir,
+      includeAssets: false,
+    })
+    assert.equal(traversalSync.ok, true)
+    assert.equal(existsSync(traversalTarget), true)
+  })
+
+  it('rejects empty, root, UNC root, and system paths safely', () => {
+    assert.equal(syncMirror(store, { scope: 'all', targetDir: '' }).ok, false)
+    assert.equal(syncMirror(store, {
+      scope: 'all',
+      targetDir: path.parse(tmpRoot).root,
+    }).error.code, 'unsafe-target-dir')
+    assert.equal(syncMirror(store, {
+      scope: 'all',
+      targetDir: '\\\\server\\share',
+    }).error.code, 'unsafe-target-dir')
+    assert.equal(syncMirror(store, {
+      scope: 'all',
+      targetDir: '/etc/dsh-my-notion-mirror-test',
+    }).error.code, 'unsafe-target-dir')
+  })
+})
+
+describe('Markdown import helpers', () => {
+  it('parses frontmatter with CRLF, quoted scalars, booleans, numbers, and empty values', () => {
+    const markdown = '\uFEFF---\r\n'
+      + 'title: "Quoted: title"\r\n'
+      + "icon: '📝'\r\n"
+      + 'published: true\r\n'
+      + 'draft: false\r\n'
+      + 'count: 42\r\n'
+      + 'ratio: -1.5e2\r\n'
+      + 'empty:\r\n'
+      + 'nothing: null\r\n'
+      + 'escaped: "line\\nnext"\r\n'
+      + '---\r\n'
+      + 'Body line\r\n'
+    const parsed = parseFrontmatter(markdown)
+    assert.equal(parsed.meta.title, 'Quoted: title')
+    assert.equal(parsed.meta.icon, '📝')
+    assert.equal(parsed.meta.published, true)
+    assert.equal(parsed.meta.draft, false)
+    assert.equal(parsed.meta.count, 42)
+    assert.equal(parsed.meta.ratio, -150)
+    assert.equal(parsed.meta.empty, '')
+    assert.equal(parsed.meta.nothing, null)
+    assert.equal(parsed.meta.escaped, 'line\nnext')
+    assert.equal(parsed.body, 'Body line\r\n')
+
+    const emptyFrontmatter = parseFrontmatter('---\n---\nBody')
+    assert.deepEqual(emptyFrontmatter.meta, {})
+    assert.equal(emptyFrontmatter.body, 'Body')
+
+    const noFrontmatter = '# Plain\n\nText'
+    const plain = parseFrontmatter(noFrontmatter)
+    assert.deepEqual(plain.meta, {})
+    assert.equal(plain.body, noFrontmatter)
+  })
+
+  it('converts headings, paragraphs, inline marks, lists, callouts, code, rules, and images', () => {
+    const markdown = [
+      '# H1',
+      '## H2',
+      '### H3',
+      '#### H4',
+      '',
+      '**bold** *italic* _ital2_ ~~strike~~ `code` [link](https://example.com/path?q=1)',
+      '',
+      '- one',
+      '  - nested',
+      '- two',
+      '',
+      '3. third',
+      '4. fourth',
+      '',
+      '- [x] done',
+      '- [ ] open',
+      '',
+      '> [!NOTE]',
+      '> callout **body**',
+      '',
+      '> [!WARNING]',
+      '> careful',
+      '',
+      '> plain quote',
+      '',
+      '```js',
+      'const value = 1',
+      '```',
+      '',
+      '---',
+      '',
+      '![alt](local.png)',
+    ].join('\n')
+
+    const doc = markdownToDoc(markdown, {
+      resolveImage(src, alt) {
+        assert.equal(src, 'local.png')
+        assert.equal(alt, 'alt')
+        return '/api/dsh-my-notion/asset?id=resolved.png'
+      },
+    })
+    assert.equal(doc.type, 'doc')
+    const headings = doc.content.filter(node => node.type === 'heading')
+    assert.deepEqual(headings.map(node => node.attrs.level), [1, 2, 3, 3])
+
+    const textNodes = findAll(doc.content, node => node.type === 'text')
+    const byText = new Map(textNodes.map(node => [node.text, node]))
+    assert.equal(byText.get('bold').marks[0].type, 'bold')
+    assert.equal(byText.get('italic').marks[0].type, 'italic')
+    assert.equal(byText.get('ital2').marks[0].type, 'italic')
+    assert.equal(byText.get('strike').marks[0].type, 'strike')
+    assert.equal(byText.get('code').marks[0].type, 'code')
+    assert.equal(byText.get('link').marks[0].type, 'link')
+    assert.equal(byText.get('link').marks[0].attrs.href, 'https://example.com/path?q=1')
+
+    const bullet = doc.content.find(node => node.type === 'bulletList')
+    assert.ok(bullet)
+    assert.equal(bullet.content[0].type, 'listItem')
+    assert.ok(findAll(bullet.content[0].content, node => node.type === 'bulletList').length > 0)
+    const ordered = doc.content.find(node => node.type === 'orderedList')
+    assert.equal(ordered.attrs.start, 3)
+    assert.equal(ordered.content[0].type, 'listItem')
+    const task = doc.content.find(node => node.type === 'taskList')
+    assert.equal(task.content[0].type, 'taskItem')
+    assert.equal(task.content[0].attrs.checked, true)
+    assert.equal(task.content[1].attrs.checked, false)
+
+    const callouts = doc.content.filter(node => node.type === 'callout')
+    assert.equal(callouts.length, 2)
+    assert.equal(callouts[0].attrs.emoji, '💡')
+    assert.ok(JSON.stringify(callouts[0]).includes('callout'))
+    assert.equal(callouts[1].attrs.emoji, '⚠️')
+    const quote = doc.content.find(node => node.type === 'blockquote')
+    assert.ok(quote)
+    assert.ok(JSON.stringify(quote).includes('plain quote'))
+
+    const code = doc.content.find(node => node.type === 'codeBlock')
+    assert.equal(code.attrs.language, 'js')
+    assert.equal(code.content[0].text, 'const value = 1')
+    assert.ok(doc.content.some(node => node.type === 'horizontalRule'))
+    const image = doc.content.find(node => node.type === 'image')
+    assert.equal(image.attrs.src, '/api/dsh-my-notion/asset?id=resolved.png')
+    assert.equal(image.attrs.alt, 'alt')
+  })
+
+  it('always returns a valid empty document and clamps unsupported heading levels', () => {
+    assert.deepEqual(markdownToDoc(''), {
+      type: 'doc',
+      content: [{ type: 'paragraph' }],
+    })
+    const doc = markdownToDoc('---\ntitle: Hidden\n---\n\n###### Deep')
+    assert.deepEqual(doc, {
+      type: 'doc',
+      content: [{
+        type: 'heading',
+        attrs: { level: 3 },
+        content: [{ type: 'text', text: 'Deep' }],
+      }],
+    })
+  })
+})
+
+describe('importMarkdownFolder', () => {
+  it('imports nested Markdown folders, ingests safe local images, and blocks traversal', () => {
+    const sourceDir = path.join(tmpRoot, 'fixture', 'source')
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 21, 22, 23])
+    const secretBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 99, 100])
+    writeBytes(path.join(sourceDir, 'assets', 'pic.png'), pngBytes)
+    writeBytes(path.join(tmpRoot, 'secret.png'), secretBytes)
+
+    writeText(path.join(sourceDir, 'index.md'), [
+      '---',
+      'title: "Imported Home"',
+      'icon: "🏠"',
+      '---',
+      '# Imported Home',
+      '',
+      'Local ![pic](assets/pic.png)',
+      '',
+      'Duplicate ![again](./assets/pic.png)',
+      '',
+      'Traversal ![secret](../../secret.png)',
+      '',
+      'Remote ![remote](https://example.com/pic.png)',
+      '',
+      'Data ![data](data:image/png;base64,AAAA)',
+      '',
+      'API ![api](/api/dsh-my-notion/asset?id=not-local)',
+    ].join('\n'))
+    writeText(path.join(sourceDir, 'extra.md'), [
+      '# Extra Page',
+      '',
+      '![cached](assets/pic.png)',
+    ].join('\n'))
+    writeText(path.join(sourceDir, 'guide', 'README.md'), [
+      '---',
+      'title: "Guide"',
+      'icon: "📘"',
+      '---',
+      '## Guide body',
+    ].join('\n'))
+    writeText(path.join(sourceDir, 'guide', 'detail.md'), '# Detail')
+    writeText(path.join(sourceDir, 'notes', 'child.md'), '# Child')
+    writeText(path.join(sourceDir, '.git', 'hidden.md'), '# Hidden Git Page')
+    writeText(path.join(sourceDir, 'assets', 'ignored.md'), '# Ignored Assets Page')
+
+    const space = store.createSpace({ name: 'Import Space', icon: '📥' })
+    const result = importMarkdownFolder(store, {
+      spaceId: space.id,
+      sourceDir,
+    })
+    assert.equal(result.ok, true)
+    assert.equal(result.value.importedPages, 6)
+    assert.equal(result.value.assetsImported, 1)
+    assert.ok(result.value.skipped > 0)
+
+    const pages = store.listPagesMeta({ spaceId: space.id, includeInlineDatabases: true })
+    assert.equal(pages.length, 6)
+    const byTitle = new Map(pages.map(page => [page.title, page]))
+    for (const title of ['Imported Home', 'Extra Page', 'Guide', 'Detail', 'notes', 'Child']) {
+      assert.ok(byTitle.has(title), `missing imported page ${title}`)
+    }
+    assert.equal(byTitle.has('Hidden Git Page'), false)
+    assert.equal(byTitle.has('Ignored Assets Page'), false)
+
+    const home = byTitle.get('Imported Home')
+    const extra = byTitle.get('Extra Page')
+    const guide = byTitle.get('Guide')
+    const notes = byTitle.get('notes')
+    const child = byTitle.get('Child')
+    assert.equal(home.parentId, null)
+    assert.equal(home.icon, '🏠')
+    assert.equal(extra.parentId, home.id)
+    assert.equal(guide.parentId, home.id)
+    assert.equal(guide.icon, '📘')
+    assert.equal(notes.parentId, home.id)
+    assert.equal(child.parentId, notes.id)
+
+    const homeDoc = store.getPageRaw(home.id).contentJson
+    const images = findAll(homeDoc.content, node => node.type === 'image')
+    assert.equal(images.length, 6)
+    const localImages = images.filter((node) => {
+      if (!String(node.attrs.src).includes('/api/dsh-my-notion/asset?')) return false
+      const id = new URL(node.attrs.src, 'http://localhost').searchParams.get('id')
+      return /^[a-f0-9]{64}\.png$/.test(String(id))
+    })
+    assert.equal(localImages.length, 2)
+    assert.equal(localImages[0].attrs.src, localImages[1].attrs.src)
+
+    const assetId = new URL(localImages[0].attrs.src, 'http://localhost').searchParams.get('id')
+    assert.match(assetId, /^[a-f0-9]{64}\.png$/)
+    assert.equal(assetId, `${sha256(pngBytes)}.png`)
+    const storedAsset = store.readAsset(assetId)
+    assert.equal(storedAsset.ok, true)
+    assert.deepEqual(storedAsset.value.bytes, pngBytes)
+
+    assert.equal(images.some(node => node.attrs.src === '../../secret.png'), true)
+    assert.equal(images.some(node => node.attrs.src === 'https://example.com/pic.png'), true)
+    assert.equal(images.some(node => node.attrs.src.startsWith('data:image/png')), true)
+    assert.equal(images.some(node => node.attrs.src === '/api/dsh-my-notion/asset?id=not-local'), true)
+
+    const extraDoc = store.getPageRaw(extra.id).contentJson
+    const extraImage = findAll(extraDoc.content, node => node.type === 'image')[0]
+    assert.equal(extraImage.attrs.src, localImages[0].attrs.src)
+
+    const assetFiles = readdirSync(store.assetsDir).sort()
+    assert.deepEqual(assetFiles, [assetId])
+    assert.equal(existsSync(path.join(store.assetsDir, `${sha256(secretBytes)}.png`)), false)
+  })
+
+  it('validates source directories and space identifiers', () => {
+    const space = store.createSpace({ name: 'Validation', icon: '✅' })
+    const missing = importMarkdownFolder(store, {
+      spaceId: space.id,
+      sourceDir: path.join(tmpRoot, 'does-not-exist'),
+    })
+    assert.equal(missing.ok, false)
+
+    const sourceDir = path.join(tmpRoot, 'empty-source')
+    mkdirSync(sourceDir, { recursive: true })
+    const noSpace = importMarkdownFolder(store, {
+      spaceId: 'sp_missing',
+      sourceDir,
+    })
+    assert.equal(noSpace.ok, false)
+    assert.equal(noSpace.error.code, 'space-not-found')
+  })
+})
+
+describe('backup helpers', () => {
+  it('creates a timestamped snapshot with manifest, database, and assets; inspects and validates it', () => {
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 31, 32, 33])
+    const saved = store.saveAsset(png, 'image/png')
+    assert.equal(saved.ok, true)
+    const space = store.createSpace({ name: 'Backup Space', icon: '💾' })
+    store.createPage({ spaceId: space.id, title: 'Backed Up Page', contentJson: textDoc('body') })
+
+    const targetDir = path.join(tmpRoot, 'backups')
+    const created = createBackup(store, { targetDir })
+    assert.equal(created.ok, true)
+    const { backupDir, manifestPath, manifest } = created.value
+    assert.match(path.basename(backupDir), /^my-notion-backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(?:-\d+)?$/)
+    assert.equal(existsSync(manifestPath), true)
+    assert.equal(existsSync(path.join(backupDir, 'workspace.sqlite')), true)
+    assert.equal(existsSync(path.join(backupDir, 'assets', saved.value.assetId)), true)
+    assert.equal(manifest.version, 1)
+    assert.equal(manifest.sqliteSha256, sha256(readFileSync(path.join(backupDir, 'workspace.sqlite'))))
+    assert.ok(manifest.spaceCount >= 2)
+    assert.ok(manifest.pageCount >= 2)
+    assert.equal(manifest.assetCount, 1)
+    assert.equal(manifest.assets.length, 1)
+    assert.equal(manifest.assets[0].path, saved.value.assetId)
+    assert.equal(manifest.assets[0].sha256, saved.value.sha256)
+    assert.equal(manifest.assets[0].size, png.length)
+
+    const inspected = inspectBackup(backupDir)
+    assert.equal(inspected.ok, true)
+    assert.equal(inspected.value.sqliteExists, true)
+    assert.equal(inspected.value.assetsDirExists, true)
+    assert.deepEqual(inspected.value.manifest, manifest)
+
+    const validated = validateBackupIntegrity(backupDir)
+    assert.equal(validated.ok, true)
+    assert.equal(validated.value.valid, true)
+    assert.equal(validated.value.integrityCheck, 'ok')
+    assert.equal(validated.value.sqliteSha256, manifest.sqliteSha256)
+    assert.equal(validated.value.assetsChecked, 1)
+
+    const second = createBackup(store, { targetDir })
+    assert.equal(second.ok, true)
+    assert.notEqual(second.value.backupDir, backupDir)
+  })
+
+  it('fails validation for a tampered database or asset', () => {
+    const saved = store.saveAsset(Buffer.from([137, 80, 78, 71, 1, 2, 3]), 'image/png')
+    const created = createBackup(store, { targetDir: path.join(tmpRoot, 'tamper-backups') })
+    assert.equal(created.ok, true)
+
+    appendFileSync(path.join(created.value.backupDir, 'workspace.sqlite'), Buffer.from('tampered'))
+    const tamperedDb = validateBackupIntegrity(created.value.backupDir)
+    assert.equal(tamperedDb.ok, false)
+    assert.equal(tamperedDb.error.code, 'sqlite-hash-mismatch')
+
+    const second = createBackup(store, { targetDir: path.join(tmpRoot, 'tamper-backups') })
+    assert.equal(second.ok, true)
+    writeFileSync(
+      path.join(second.value.backupDir, 'assets', saved.value.assetId),
+      Buffer.from([137, 80, 78, 71, 9, 9, 9]),
+    )
+    const tamperedAsset = validateBackupIntegrity(second.value.backupDir)
+    assert.equal(tamperedAsset.ok, false)
+    assert.equal(tamperedAsset.error.code, 'asset-hash-mismatch')
+  })
+
+  it('reports missing and corrupt manifests, and rejects invalid target directories', () => {
+    const created = createBackup(store, { targetDir: path.join(tmpRoot, 'manifest-backups') })
+    assert.equal(created.ok, true)
+    const { backupDir, manifestPath } = created.value
+
+    unlinkSync(manifestPath)
+    const missing = inspectBackup(backupDir)
+    assert.equal(missing.ok, false)
+    assert.equal(missing.error.code, 'manifest-invalid')
+
+    writeText(manifestPath, '{not json')
+    const corrupt = inspectBackup(backupDir)
+    assert.equal(corrupt.ok, false)
+    assert.equal(corrupt.error.code, 'manifest-invalid')
+
+    writeText(manifestPath, JSON.stringify({ version: 1 }))
+    const incomplete = inspectBackup(backupDir)
+    assert.equal(incomplete.ok, false)
+    assert.equal(incomplete.error.code, 'manifest-invalid')
+
+    assert.equal(createBackup(store, { targetDir: '' }).ok, false)
+    assert.equal(createBackup(store, { targetDir: path.parse(tmpRoot).root }).ok, false)
+  })
+})

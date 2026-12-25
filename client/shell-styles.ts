@@ -464,4 +464,51 @@ div:has(> [data-slot="sidebar.footer.action"] .mn-dsh-footer) {
   cursor: pointer;
   flex-shrink: 0;
 }
+
+.mn-dsh-footer-divider {
+  height: 0.5px;
+  margin: 5px 8px 3px;
+  background: var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.08));
+}
+
+.mn-dsh-footer-create-menu {
+  position: fixed;
+  z-index: 9300;
+  min-width: 184px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+  border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.12));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mn-dsh-footer-create-item {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary, #1f2329);
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mn-dsh-footer-create-item:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.06));
+}
+
+.mn-dsh-footer-create-sep {
+  height: 0.5px;
+  margin: 3px 6px;
+  background: var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.08));
+}
 `

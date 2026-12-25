@@ -17,6 +17,44 @@ export type PropertyType =
   | 'created_time'
   | 'updated_time'
   | 'ai_autofill'
+  | 'formula'
+  | 'rollup'
+
+export type RollupFunction =
+  | 'count_all'
+  | 'count_values'
+  | 'count_unique'
+  | 'count_empty'
+  | 'count_not_empty'
+  | 'percent_empty'
+  | 'percent_not_empty'
+  | 'sum'
+  | 'average'
+  | 'min'
+  | 'max'
+  | 'show_original'
+  | 'show_unique'
+
+export type ColumnAggregation =
+  | 'none'
+  | 'count_all'
+  | 'count_values'
+  | 'count_unique'
+  | 'count_empty'
+  | 'count_not_empty'
+  | 'percent_empty'
+  | 'percent_not_empty'
+  | 'sum'
+  | 'average'
+  | 'median'
+  | 'min'
+  | 'max'
+  | 'range'
+  | 'checked'
+  | 'unchecked'
+  | 'percent_checked'
+  | 'earliest'
+  | 'latest'
 
 export type OptionColor =
   | 'default'
@@ -53,6 +91,10 @@ export interface PropertyDefinition {
   statusGroups?: StatusGroup[]
   numberFormat?: NumberFormat
   relationDatabaseId?: string | null
+  formulaExpression?: string
+  relationPropertyId?: string | null
+  targetPropertyId?: string | null
+  rollupFunction?: RollupFunction
   width?: number
 }
 
@@ -82,7 +124,7 @@ export interface SortRule {
   direction: 'asc' | 'desc'
 }
 
-export type DatabaseViewType = 'table' | 'board' | 'gallery' | 'list'
+export type DatabaseViewType = 'table' | 'board' | 'gallery' | 'list' | 'calendar'
 export type CardCoverSource = 'none' | 'page_cover' | 'first_image'
 
 export interface DatabaseViewConfig {
@@ -94,6 +136,8 @@ export interface DatabaseViewConfig {
   columnWidths?: Record<string, number>
   cardCoverSource?: CardCoverSource
   cardPropertyIds?: string[]
+  datePropertyId?: string | null
+  columnAggregations?: Record<string, ColumnAggregation>
 }
 
 export interface DatabaseViewSpec {

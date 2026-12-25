@@ -5,7 +5,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { computeColumnAggregation, VALID_AGGREGATIONS } from '../../lib/db-aggregations.js'
 import type {
+  ColumnAggregation,
   DatabaseRow,
   DatabaseSchema,
   DatabaseViewSpec,
@@ -21,6 +23,28 @@ const ROW_HEIGHT = 36
 const OVERSCAN = 12
 const DEFAULT_COL_WIDTH = 172
 const MIN_COL_WIDTH = 84
+
+const AGGREGATION_LABELS: Record<string, string> = {
+  none: 'None',
+  count_all: 'Count all',
+  count_values: 'Count values',
+  count_unique: 'Count unique',
+  count_empty: 'Count empty',
+  count_not_empty: 'Count not empty',
+  percent_empty: 'Percent empty',
+  percent_not_empty: 'Percent not empty',
+  sum: 'Sum',
+  average: 'Average',
+  median: 'Median',
+  min: 'Min',
+  max: 'Max',
+  range: 'Range',
+  checked: 'Checked',
+  unchecked: 'Unchecked',
+  percent_checked: 'Percent checked',
+  earliest: 'Earliest',
+  latest: 'Latest',
+}
 
 function getDefaultWidth(prop: PropertyDefinition): number {
   if (prop.width && prop.width >= MIN_COL_WIDTH) return prop.width
@@ -52,6 +76,7 @@ export interface DatabaseTableProps {
   onCreateRow: () => void
   onSortColumn: (propertyId: string) => void
   onResizeColumn: (propertyId: string, width: number) => void
+  onChangeAggregation?: (propertyId: string, aggregation: ColumnAggregation) => void
   t?: TFn
 }
 
@@ -70,6 +95,7 @@ export function DatabaseTable({
   onCreateRow,
   onSortColumn,
   onResizeColumn,
+  onChangeAggregation,
   t,
 }: DatabaseTableProps): JSX.Element {
   const tx = (key: string, fallback: string, params?: Record<string, string | number>) =>
@@ -253,6 +279,41 @@ export function DatabaseTable({
           ))}
 
           {bottomSpacerHeight > 0 && <div style={{ height: bottomSpacerHeight, flexShrink: 0 }} />}
+
+          {/* Column summary / aggregation footer */}
+          <div className="mn-db-table-footer" role="row">
+            {columns.map((col) => {
+              const width = getColWidth(col)
+              const selected = view?.config?.columnAggregations?.[col.id] ?? 'none'
+              const summary = computeColumnAggregation(
+                col as unknown as Record<string, unknown>,
+                rows as unknown as Record<string, unknown>[],
+                selected,
+              )
+              return (
+                <div key={col.id} className="mn-db-agg-cell" style={{ width }}>
+                  <select
+                    className="mn-db-agg-select"
+                    value={selected}
+                    title={tx('db.agg.summary', 'Column summary')}
+                    aria-label={`${col.name} — ${tx('db.agg.summary', 'Column summary')}`}
+                    onChange={(e) =>
+                      onChangeAggregation?.(col.id, e.target.value as ColumnAggregation)
+                    }
+                  >
+                    {VALID_AGGREGATIONS.map(agg => (
+                      <option key={agg} value={agg}>
+                        {tx(`db.agg.${agg}`, AGGREGATION_LABELS[agg] ?? agg)}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="mn-db-agg-value" title={summary.formatted}>
+                    {summary.formatted}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
 
           {rows.length === 0 && (
             <div className="mn-db-empty" style={{ padding: '28px 16px' }}>

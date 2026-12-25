@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -47,9 +47,9 @@ async function post(routePath, body = {}) {
 }
 
 describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
-  it('registers every required route path (29 total)', () => {
+  it('registers every required route path (33 total)', () => {
     const routes = Object.values(ROUTES)
-    assert.equal(routes.length, 29, `expected 29 routes, got ${routes.length}`)
+    assert.equal(routes.length, 33, `expected 33 routes, got ${routes.length}`)
     for (const route of routes) {
       assert.ok(byPath.has(route), `route not registered: ${route}`)
     }
@@ -118,6 +118,74 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
 
     const spDel = await post(ROUTES.spacesDelete, { id: spaceId })
     assert.equal(spDel.json.ok, true)
+  })
+
+  it('serves all four portability endpoints with temp folders', async () => {
+    const space = store.createSpace({ name: 'Portable Space', icon: '📦' })
+    store.createPage({
+      spaceId: space.id,
+      title: 'Portable Page',
+      contentJson: {
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Portable body' }] }],
+      },
+    })
+
+    const exportDir = mkdtempSync(path.join(tmpDir, 'export-'))
+    const exported = await post(ROUTES.portabilityExport, {
+      scope: 'space',
+      spaceId: space.id,
+      targetDir: exportDir,
+      includeAssets: false,
+    })
+    assert.equal(exported.res.status, 200)
+    assert.equal(exported.json.ok, true)
+    assert.equal(exported.json.value.pagesExported, 1)
+    assert.equal(existsSync(path.join(exportDir, 'Portable Page.md')), true)
+
+    const mirrorDir = mkdtempSync(path.join(tmpDir, 'mirror-'))
+    const mirrorOptions = {
+      scope: 'space',
+      spaceId: space.id,
+      targetDir: mirrorDir,
+      includeAssets: false,
+    }
+    const mirrored = await post(ROUTES.portabilityMirror, mirrorOptions)
+    assert.equal(mirrored.json.ok, true)
+    assert.equal(mirrored.json.value.written, 1)
+    assert.equal(existsSync(mirrored.json.value.manifestPath), true)
+
+    const reMirrored = await post(ROUTES.portabilityMirror, mirrorOptions)
+    assert.equal(reMirrored.json.ok, true)
+    assert.equal(reMirrored.json.value.written, 0)
+    assert.equal(reMirrored.json.value.unchanged, 1)
+
+    const sourceDir = mkdtempSync(path.join(tmpDir, 'import-'))
+    writeFileSync(
+      path.join(sourceDir, 'Imported Note.md'),
+      '# Imported Note\n\nHello from the HTTP import route.\n',
+      'utf8',
+    )
+    const imported = await post(ROUTES.portabilityImport, { spaceId: space.id, sourceDir })
+    assert.equal(imported.json.ok, true)
+    assert.equal(imported.json.value.importedPages, 1)
+    const titles = store.listPagesMeta({ spaceId: space.id }).map(item => item.title)
+    assert.ok(titles.includes('Imported Note'))
+
+    const missingSpace = await post(ROUTES.portabilityImport, {
+      spaceId: 'sp_missing',
+      sourceDir,
+    })
+    assert.equal(missingSpace.res.status, 404)
+    assert.equal(missingSpace.json.ok, false)
+    assert.equal(missingSpace.json.error.code, 'not-found')
+
+    const backupTarget = mkdtempSync(path.join(tmpDir, 'backup-'))
+    const backedUp = await post(ROUTES.portabilityBackup, { targetDir: backupTarget })
+    assert.equal(backedUp.json.ok, true)
+    assert.equal(existsSync(backedUp.json.value.manifestPath), true)
+    assert.equal(existsSync(backedUp.json.value.backupDir), true)
+    assert.ok(backedUp.json.value.manifest.pageCount >= 1)
   })
 
   it('supports JSON base64 upload, raw binary upload, and asset GET headers', async () => {

@@ -8,6 +8,7 @@ import { CURATED_EMOJIS } from '../constants'
 import { dbApi } from '../db-api'
 import { ensureDatabaseStyles } from '../db-styles'
 import type {
+  ColumnAggregation,
   DatabaseListItem,
   DatabaseRow,
   DatabaseSchema,
@@ -21,6 +22,7 @@ import type {
 } from '../db-types'
 import type { TFn } from '../types'
 import { DatabaseBoard } from './DatabaseBoard'
+import { DatabaseCalendar } from './DatabaseCalendar'
 import { DatabaseGallery } from './DatabaseGallery'
 import { DatabaseList } from './DatabaseList'
 import { DatabaseTable } from './DatabaseTable'
@@ -376,6 +378,17 @@ export function DatabaseView({
     [activeView, handleUpdateViewConfig],
   )
 
+  const handleChangeAggregation = useCallback(
+    (propertyId: string, aggregation: ColumnAggregation) => {
+      if (!activeView) return
+      const nextAggregations = { ...(activeView.config.columnAggregations ?? {}) }
+      if (aggregation === 'none') delete nextAggregations[propertyId]
+      else nextAggregations[propertyId] = aggregation
+      void handleUpdateViewConfig({ columnAggregations: nextAggregations })
+    },
+    [activeView, handleUpdateViewConfig],
+  )
+
   // ---- Schema updates & quick option creation -----------------------------
   const handleUpdateProperties = useCallback(
     async (nextProperties: PropertyDefinition[]) => {
@@ -526,6 +539,59 @@ export function DatabaseView({
       void handleCreateRow({ [groupPropertyId]: groupValue })
     },
     [handleCreateRow],
+  )
+
+  // ---- Calendar view callbacks --------------------------------------------
+  const handleCalendarCreateRow = useCallback(
+    async (initialProps: Record<string, unknown>) => {
+      try {
+        await dbApi.createRow({ databaseId, title: '', properties: initialProps })
+        await fetchData({
+          viewId: activeView?.id ?? activeViewId,
+          offset: 0,
+          append: false,
+          search: debouncedSearch,
+        })
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    },
+    [activeView?.id, activeViewId, databaseId, debouncedSearch, fetchData],
+  )
+
+  const handleCalendarUpdateRowProps = useCallback(
+    async (pageId: string, props: Record<string, unknown>) => {
+      const prevRows = rowsRef.current
+      setRows(prev =>
+        prev.map(r =>
+          r.pageId === pageId
+            ? {
+                ...r,
+                properties: { ...r.properties, ...props },
+                updatedAt: Date.now(),
+              }
+            : r,
+        ),
+      )
+      try {
+        await dbApi.updateRowProps({ pageId, properties: props })
+        const hasComputed = schema?.properties.some(
+          p => p.type === 'formula' || p.type === 'rollup',
+        )
+        if (hasComputed) {
+          void fetchData({
+            viewId: activeView?.id ?? activeViewId,
+            offset: 0,
+            append: false,
+            search: debouncedSearch,
+          })
+        }
+      } catch (err) {
+        setRows(prevRows)
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    },
+    [activeView?.id, activeViewId, debouncedSearch, fetchData, schema],
   )
 
   const handleMoveCard = useCallback(
@@ -801,6 +867,17 @@ export function DatabaseView({
             onCreateRow={() => void handleCreateRow()}
             t={t}
           />
+        ) : activeView?.type === 'calendar' ? (
+          <DatabaseCalendar
+            database={schema}
+            view={activeView}
+            rows={rows}
+            t={t}
+            onOpenRow={(pageId) => onOpenRow(pageId, 'peek')}
+            onCreateRow={handleCalendarCreateRow}
+            onUpdateRowProps={handleCalendarUpdateRowProps}
+            onUpdateViewConfig={handleUpdateViewConfig}
+          />
         ) : (
           <DatabaseTable
             schema={schema}
@@ -817,6 +894,7 @@ export function DatabaseView({
             onCreateRow={() => void handleCreateRow()}
             onSortColumn={handleSortColumn}
             onResizeColumn={handleResizeColumn}
+            onChangeAggregation={handleChangeAggregation}
             t={t}
           />
         )}

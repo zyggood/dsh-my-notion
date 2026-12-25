@@ -1,6 +1,6 @@
 # dsh-my-notion
 
-Local-first Notion-style workspace plugin for DeepSeek Harness (`0.3.0-rc.4`).
+Local-first Notion-style workspace plugin for DeepSeek Harness (`0.3.0-rc.4` / `0.3.0-rc.5`).
 
 ## Install locally
 
@@ -17,4 +17,7 @@ npm run build
 npm test
 ```
 
-See [docs/DETAIL.md](./docs/DETAIL.md) for architecture and storage details.
+## Documentation
+
+- Architecture & features: [docs/DETAIL.md](./docs/DETAIL.md)
+- Roadmap (Non-AI-First): [docs/ROADMAP.md](./docs/ROADMAP.md)

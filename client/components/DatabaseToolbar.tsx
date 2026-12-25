@@ -4,6 +4,7 @@
  */
 import { useRef, useState } from 'react'
 
+import { VALID_ROLLUP_FUNCTIONS } from '../../lib/rollup.js'
 import type {
   CardCoverSource,
   DatabaseListItem,
@@ -18,6 +19,7 @@ import type {
   PropertyDefinition,
   PropertyOption,
   PropertyType,
+  RollupFunction,
   SortRule,
 } from '../db-types'
 import type { TFn } from '../types'
@@ -36,6 +38,7 @@ const VIEW_TYPE_META: Record<DatabaseViewType, { icon: string; label: string }> 
   board: { icon: '◫', label: 'Board' },
   gallery: { icon: '▦', label: 'Gallery' },
   list: { icon: '☰', label: 'List' },
+  calendar: { icon: '📅', label: 'Calendar' },
 }
 
 const CREATABLE_TYPES: PropertyType[] = [
@@ -51,7 +54,25 @@ const CREATABLE_TYPES: PropertyType[] = [
   'created_time',
   'updated_time',
   'ai_autofill',
+  'formula',
+  'rollup',
 ]
+
+const ROLLUP_FUNCTION_LABELS: Record<string, string> = {
+  count_all: 'Count all',
+  count_values: 'Count values',
+  count_unique: 'Count unique',
+  count_empty: 'Count empty',
+  count_not_empty: 'Count not empty',
+  percent_empty: 'Percent empty',
+  percent_not_empty: 'Percent not empty',
+  sum: 'Sum',
+  average: 'Average',
+  min: 'Min',
+  max: 'Max',
+  show_original: 'Show original',
+  show_unique: 'Show unique',
+}
 
 export interface DatabaseToolbarProps {
   schema: DatabaseSchema
@@ -122,6 +143,8 @@ export function DatabaseToolbar({
   const cardPropIds = config.cardPropertyIds ?? sortedProps.filter(p => p.type !== 'title').slice(0, 4).map(p => p.id)
 
   const groupableProps = sortedProps.filter(p => p.type === 'status' || p.type === 'select')
+  const relationProps = sortedProps.filter(p => p.type === 'relation')
+  const dateProps = sortedProps.filter(p => p.type === 'date')
 
   const toggleMenu = (name: 'addView' | 'filter' | 'sort' | 'props') => {
     if (name === 'props') onOpenDatabasesPicker?.()
@@ -249,6 +272,12 @@ export function DatabaseToolbar({
       newProp.numberFormat = 'plain'
     } else if (newPropType === 'relation') {
       newProp.relationDatabaseId = availableDatabases.find(d => d.id !== schema.id)?.id ?? null
+    } else if (newPropType === 'formula') {
+      newProp.formulaExpression = ''
+    } else if (newPropType === 'rollup') {
+      newProp.relationPropertyId = sortedProps.find(p => p.type === 'relation')?.id ?? null
+      newProp.targetPropertyId = null
+      newProp.rollupFunction = 'count_all'
     }
     const nextProps = [...sortedProps, newProp]
     onUpdateProperties(nextProps)
@@ -481,7 +510,7 @@ export function DatabaseToolbar({
           onClose={() => setOpenMenu(null)}
         >
           <div className="mn-db-menu-label">{tx('db.toolbar.addView', 'Add view')}</div>
-          {(['table', 'board', 'gallery', 'list'] as DatabaseViewType[]).map((vt) => (
+          {(['table', 'board', 'gallery', 'list', 'calendar'] as DatabaseViewType[]).map((vt) => (
             <button
               key={vt}
               type="button"
@@ -871,6 +900,91 @@ export function DatabaseToolbar({
                             </select>
                           )}
 
+                          {prop.type === 'formula' && (
+                            <div>
+                              <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                                {tx('db.formula.expression', 'Formula expression')}
+                              </div>
+                              <textarea
+                                className="mn-db-input"
+                                rows={2}
+                                style={{ width: '100%', minHeight: 48, resize: 'vertical', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }}
+                                placeholder={tx('db.formula.placeholder', 'prop("Price") * prop("Qty")')}
+                                value={prop.formulaExpression ?? ''}
+                                onChange={(e) => updateProperty(prop.id, { formulaExpression: e.target.value })}
+                              />
+                              <div style={{ marginTop: 3, fontSize: 11.5, opacity: 0.6 }}>
+                                {tx('db.formula.hint', 'Reference properties with prop("Property name").')}
+                              </div>
+                            </div>
+                          )}
+
+                          {prop.type === 'rollup' && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                              <div>
+                                <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                                  {tx('db.rollup.relationProperty', 'Relation property')}
+                                </div>
+                                <select
+                                  className="mn-db-select"
+                                  style={{ width: '100%' }}
+                                  value={prop.relationPropertyId ?? ''}
+                                  onChange={(e) =>
+                                    updateProperty(prop.id, { relationPropertyId: e.target.value || null })
+                                  }
+                                >
+                                  <option value="">{tx('db.rollup.selectRelation', 'Select a relation property…')}</option>
+                                  {relationProps.map(p => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                                  {tx('db.rollup.targetProperty', 'Target property')}
+                                </div>
+                                <input
+                                  type="text"
+                                  className="mn-db-input"
+                                  style={{ width: '100%' }}
+                                  placeholder={tx('db.rollup.targetPlaceholder', 'Target property id or title')}
+                                  value={prop.targetPropertyId ?? ''}
+                                  onChange={(e) =>
+                                    updateProperty(prop.id, { targetPropertyId: e.target.value.trim() ? e.target.value : null })
+                                  }
+                                />
+                              </div>
+                              <div>
+                                <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                                  {tx('db.rollup.function', 'Rollup function')}
+                                </div>
+                                <select
+                                  className="mn-db-select"
+                                  style={{ width: '100%' }}
+                                  value={prop.rollupFunction ?? 'count_all'}
+                                  onChange={(e) =>
+                                    updateProperty(prop.id, {
+                                      rollupFunction: e.target.value as RollupFunction,
+                                    })
+                                  }
+                                >
+                                  {VALID_ROLLUP_FUNCTIONS.map(fn => (
+                                    <option key={fn} value={fn}>
+                                      {tx(`db.rollup.fn.${fn}`, ROLLUP_FUNCTION_LABELS[fn] ?? fn)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              {relationProps.length === 0 && (
+                                <div style={{ fontSize: 11.5, opacity: 0.65 }}>
+                                  {tx('db.rollup.noRelationProperty', 'Add a relation property first.')}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
                           {(prop.type === 'select' || prop.type === 'multi_select' || prop.type === 'status') && (
                             <div>
                               <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>{tx('db.toolbar.options', 'Options')}</div>
@@ -1037,6 +1151,29 @@ export function DatabaseToolbar({
                     <option value="page_cover">{tx('db.toolbar.coverPage', 'Page cover')}</option>
                     <option value="first_image">{tx('db.toolbar.coverFirstImage', 'First image in page')}</option>
                     <option value="none">{tx('db.toolbar.coverNone', 'None')}</option>
+                  </select>
+                </div>
+              )}
+
+              {activeView?.type === 'calendar' && (
+                <div>
+                  <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                    {tx('db.calendar.dateProperty', 'Date property')}
+                  </div>
+                  <select
+                    className="mn-db-select"
+                    style={{ width: '100%' }}
+                    value={config.datePropertyId ?? dateProps[0]?.id ?? ''}
+                    onChange={(e) => onUpdateViewConfig({ datePropertyId: e.target.value || null })}
+                  >
+                    {dateProps.length === 0 && (
+                      <option value="">{tx('db.calendar.noDateProperties', 'No date properties')}</option>
+                    )}
+                    {dateProps.map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}
