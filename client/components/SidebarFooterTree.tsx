@@ -1,0 +1,509 @@
+/**
+ * Collapsible `My Notion` space & nested page tree mounted in DSH's left
+ * sidebar footer (`sidebar.footer.action` slot, directly above Settings).
+ *
+ * Pure React with zero TipTap/ProseMirror or `@deepseek-ai/dsh-client-*`
+ * imports so it stays tiny inside `lib/client.js`.
+ * Makes zero network requests until expanded for the first time.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import { PanelIcon } from '../Icon'
+import type { FooterTreeSnapshot, PageMeta, SpaceItem, TFn } from '../types'
+
+interface FooterTreeState {
+  loaded: boolean
+  loading: boolean
+  error: string | null
+  spaces: SpaceItem[]
+  pages: PageMeta[]
+  selectedPageId: string | null
+  activeSpaceId: string | null
+}
+
+export interface FooterTreeStore {
+  getSnapshot(): FooterTreeState
+  subscribe(listener: () => void): () => void
+  refresh(): Promise<void>
+  applySync(snapshot: FooterTreeSnapshot): void
+  createPage(spaceId: string, parentId: string | null): Promise<string | null>
+  trashPage(pageId: string): Promise<string[]>
+}
+
+export function createFooterTreeStore(): FooterTreeStore {
+  let state: FooterTreeState = {
+    loaded: false,
+    loading: false,
+    error: null,
+    spaces: [],
+    pages: [],
+    selectedPageId: null,
+    activeSpaceId: null,
+  }
+  const listeners = new Set<() => void>()
+
+  const emit = (next: Partial<FooterTreeState>) => {
+    state = { ...state, ...next }
+    for (const fn of listeners) fn()
+  }
+
+  return {
+    getSnapshot() {
+      return state
+    },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    async refresh() {
+      if (state.loading) return
+      emit({ loading: true, error: null })
+      try {
+        const res = await fetch('/api/dsh-my-notion/bootstrap', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json?.ok) {
+          throw new Error(json?.error?.message || `HTTP ${res.status}`)
+        }
+        emit({
+          loaded: true,
+          loading: false,
+          error: null,
+          spaces: Array.isArray(json.value?.spaces) ? json.value.spaces : [],
+          pages: Array.isArray(json.value?.pages) ? json.value.pages : [],
+        })
+      } catch (err) {
+        emit({
+          loading: false,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    },
+    applySync(snapshot) {
+      emit({
+        loaded: true,
+        loading: false,
+        error: null,
+        spaces: snapshot.spaces,
+        pages: snapshot.pages,
+        selectedPageId: snapshot.selectedPageId,
+        activeSpaceId: snapshot.activeSpaceId,
+      })
+    },
+    async createPage(spaceId, parentId) {
+      try {
+        const res = await fetch('/api/dsh-my-notion/pages/create', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ spaceId, parentId, title: '' }),
+        })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json?.ok) {
+          throw new Error(json?.error?.message || `HTTP ${res.status}`)
+        }
+        const page = json.value?.page as PageMeta | undefined
+        if (!page) return null
+        const exists = state.pages.some(p => p.id === page.id)
+        emit({
+          loaded: true,
+          pages: exists ? state.pages : [...state.pages, page],
+          selectedPageId: page.id,
+          activeSpaceId: page.spaceId,
+        })
+        return page.id
+      } catch (err) {
+        emit({ error: err instanceof Error ? err.message : String(err) })
+        return null
+      }
+    },
+    async trashPage(pageId) {
+      try {
+        const res = await fetch('/api/dsh-my-notion/pages/trash', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: pageId }),
+        })
+        const json = await res.json().catch(() => null)
+        if (!res.ok || !json?.ok) {
+          throw new Error(json?.error?.message || `HTTP ${res.status}`)
+        }
+        const trashedIds = Array.isArray(json.value?.trashedIds) ? json.value.trashedIds as string[] : [pageId]
+        const removed = new Set(trashedIds)
+        emit({
+          pages: state.pages.filter(p => !removed.has(p.id)),
+          selectedPageId: state.selectedPageId && removed.has(state.selectedPageId) ? null : state.selectedPageId,
+        })
+        return trashedIds
+      } catch (err) {
+        emit({ error: err instanceof Error ? err.message : String(err) })
+        return []
+      }
+    },
+  }
+}
+
+interface SidebarFooterTreeProps {
+  wide?: boolean
+  t: TFn
+  store: FooterTreeStore
+  onSelectPage: (pageId: string) => void
+  onOpenSearch: () => void
+  onOpenPanel: () => void
+  onPagesTrashed?: (trashedIds: readonly string[]) => void
+}
+
+export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | null {
+  const { wide = true, t, store, onSelectPage, onOpenSearch, onOpenPanel, onPagesTrashed } = props
+  const [expanded, setExpanded] = useState(false)
+  const [snap, setSnap] = useState<FooterTreeState>(() => store.getSnapshot())
+  const [expandedSpaces, setExpandedSpaces] = useState<Set<string>>(() => new Set())
+  const [expandedPages, setExpandedPages] = useState<Set<string>>(() => new Set())
+  const [creating, setCreating] = useState(false)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store])
+
+  // Lazy-fetch bootstrap only on first expand.
+  useEffect(() => {
+    if (expanded && !snap.loaded && !snap.loading && !snap.error) {
+      void store.refresh()
+    }
+  }, [expanded, snap.loaded, snap.loading, snap.error, store])
+
+  const livePages = useMemo(() => snap.pages.filter(p => !p.isTrashed), [snap.pages])
+
+  const pageById = useMemo(() => {
+    const map = new Map<string, PageMeta>()
+    for (const p of livePages) map.set(p.id, p)
+    return map
+  }, [livePages])
+
+  // Auto-expand first space, active space, and ancestors of selected page.
+  useEffect(() => {
+    if (snap.spaces.length === 0) return
+    const selectedPage = snap.selectedPageId ? pageById.get(snap.selectedPageId) : undefined
+    const targetSpaceId = selectedPage?.spaceId ?? snap.activeSpaceId ?? undefined
+    setExpandedSpaces((prev) => {
+      let changed = false
+      const next = new Set(prev)
+      if (next.size === 0) {
+        next.add(snap.spaces[0].id)
+        changed = true
+      }
+      if (targetSpaceId && !next.has(targetSpaceId)) {
+        next.add(targetSpaceId)
+        changed = true
+      }
+      return changed ? next : prev
+    })
+    if (selectedPage?.parentId) {
+      const ancestors: string[] = []
+      const seen = new Set<string>()
+      let curParent: string | null = selectedPage.parentId
+      while (curParent && !seen.has(curParent)) {
+        seen.add(curParent)
+        const node = pageById.get(curParent)
+        if (!node) break
+        ancestors.push(node.id)
+        curParent = node.parentId
+      }
+      if (ancestors.length > 0) {
+        setExpandedPages((prev) => {
+          let changed = false
+          const next = new Set(prev)
+          for (const id of ancestors) {
+            if (!next.has(id)) {
+              next.add(id)
+              changed = true
+            }
+          }
+          return changed ? next : prev
+        })
+      }
+    }
+  }, [snap.spaces, snap.selectedPageId, snap.activeSpaceId, pageById])
+
+  // Keep active page visible inside the scrollable footer tree.
+  useEffect(() => {
+    if (!expanded || !snap.selectedPageId || !bodyRef.current) return
+    const raf = window.requestAnimationFrame(() => {
+      const activeEl = bodyRef.current?.querySelector<HTMLElement>('.mn-dsh-footer-row.active')
+      activeEl?.scrollIntoView({ block: 'nearest' })
+    })
+    return () => { window.cancelAnimationFrame(raf) }
+  }, [expanded, snap.selectedPageId, snap.pages.length])
+
+  const childrenByKey = useMemo(() => {
+    const map = new Map<string, PageMeta[]>()
+    for (const p of livePages) {
+      const parentKey = p.parentId && pageById.has(p.parentId) ? p.parentId : '__root__'
+      const key = `${p.spaceId}::${parentKey}`
+      const list = map.get(key)
+      if (list) list.push(p)
+      else map.set(key, [p])
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt)
+    }
+    return map
+  }, [livePages, pageById])
+
+  const favorites = useMemo(() => livePages.filter(p => p.isFavorite), [livePages])
+
+  const toggleSpace = useCallback((spaceId: string) => {
+    setExpandedSpaces((prev) => {
+      const next = new Set(prev)
+      if (next.has(spaceId)) next.delete(spaceId)
+      else next.add(spaceId)
+      return next
+    })
+  }, [])
+
+  const togglePage = useCallback((pageId: string) => {
+    setExpandedPages((prev) => {
+      const next = new Set(prev)
+      if (next.has(pageId)) next.delete(pageId)
+      else next.add(pageId)
+      return next
+    })
+  }, [])
+
+  const handleQuickCreate = useCallback(async (spaceId?: string, parentId: string | null = null) => {
+    if (creating) return
+    setCreating(true)
+    try {
+      if (!snap.loaded && !snap.loading) {
+        await store.refresh()
+      }
+      const curSnap = store.getSnapshot()
+      const curSpaces = curSnap.spaces
+      const selectedSpaceId = curSnap.selectedPageId ? pageById.get(curSnap.selectedPageId)?.spaceId : undefined
+      const targetSpaceId = spaceId
+        ?? curSnap.activeSpaceId
+        ?? selectedSpaceId
+        ?? curSpaces.find(s => expandedSpaces.has(s.id))?.id
+        ?? curSpaces[0]?.id
+      if (!targetSpaceId) return
+      setExpanded(true)
+      setExpandedSpaces(prev => new Set(prev).add(targetSpaceId))
+      if (parentId) {
+        setExpandedPages(prev => new Set(prev).add(parentId))
+      }
+      const pageId = await store.createPage(targetSpaceId, parentId)
+      if (pageId) {
+        onSelectPage(pageId)
+        onOpenPanel()
+      }
+    } finally {
+      setCreating(false)
+    }
+  }, [creating, snap.loaded, snap.loading, store, pageById, expandedSpaces, onSelectPage, onOpenPanel])
+
+  const handleTrash = useCallback(async (pageId: string) => {
+    const trashedIds = await store.trashPage(pageId)
+    if (trashedIds.length > 0) {
+      onPagesTrashed?.(trashedIds)
+    }
+  }, [store, onPagesTrashed])
+
+  // Collapsed 56px rail already shows the My Notion icon in sidebar.panellist.
+  if (!wide) return null
+
+  const pageGlyph = (page: PageMeta) => page.icon || (page.kind === 'database' ? '📊' : '📄')
+
+  const renderPageRows = (page: PageMeta, depth: number, visited: Set<string>): JSX.Element | null => {
+    if (visited.has(page.id)) return null
+    const nextVisited = new Set(visited)
+    nextVisited.add(page.id)
+    const kids = childrenByKey.get(`${page.spaceId}::${page.id}`) ?? []
+    const isExpanded = expandedPages.has(page.id)
+    const isActive = snap.selectedPageId === page.id
+
+    return (
+      <div key={page.id}>
+        <div
+          className={`mn-dsh-footer-row${isActive ? ' active' : ''}`}
+          style={{ paddingLeft: 10 + depth * 12 }}
+          onClick={() => onSelectPage(page.id)}
+          title={page.title || t('footerTree.untitled')}
+        >
+          <button
+            type="button"
+            className={`mn-dsh-footer-chev${kids.length === 0 ? ' leaf' : ''}`}
+            aria-label={t('footerTree.toggle')}
+            onClick={(e) => {
+              e.stopPropagation()
+              if (kids.length > 0) togglePage(page.id)
+            }}
+          >
+            {isExpanded ? '▾' : '▸'}
+          </button>
+          <span className="mn-dsh-footer-icon" aria-hidden="true">{pageGlyph(page)}</span>
+          <span className="mn-dsh-footer-label">{page.title || t('footerTree.untitled')}</span>
+          <span className="mn-dsh-footer-row-actions">
+            <button
+              type="button"
+              className="mn-dsh-footer-add"
+              title={t('footerTree.addChild')}
+              aria-label={t('footerTree.addChild')}
+              disabled={creating}
+              onClick={(e) => {
+                e.stopPropagation()
+                void handleQuickCreate(page.spaceId, page.id)
+              }}
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="mn-dsh-footer-add danger"
+              title={t('footerTree.trash')}
+              aria-label={t('footerTree.trash')}
+              onClick={(e) => {
+                e.stopPropagation()
+                void handleTrash(page.id)
+              }}
+            >
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2.8 4.2h10.4M6 4.2V3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.2M4.4 4.2l.6 8.2a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.6-8.2" />
+              </svg>
+            </button>
+          </span>
+        </div>
+        {isExpanded && kids.map(child => renderPageRows(child, depth + 1, nextVisited))}
+      </div>
+    )
+  }
+
+  return (
+    <div className={`mn-dsh-footer${expanded ? ' expanded' : ''}`}>
+      <div className="mn-dsh-footer-head">
+        <button
+          type="button"
+          className="mn-dsh-footer-toggle"
+          aria-expanded={expanded}
+          aria-label={t('footerTree.toggle')}
+          onClick={() => setExpanded(v => !v)}
+        >
+          <span className="mn-dsh-footer-glyph" aria-hidden="true">
+            <PanelIcon size={16} active={expanded} />
+          </span>
+          <span className="mn-dsh-footer-title">{t('panel.title')}</span>
+          <span className="mn-dsh-footer-head-chev" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+        </button>
+        <div className="mn-dsh-footer-actions">
+          <button
+            type="button"
+            className="mn-dsh-footer-act"
+            title={t('footerTree.search')}
+            aria-label={t('footerTree.search')}
+            onClick={(e) => {
+              e.stopPropagation()
+              onOpenSearch()
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.5" />
+              <path d="M10.5 10.5L13.5 13.5" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="mn-dsh-footer-act"
+            title={t('footerTree.newPage')}
+            aria-label={t('footerTree.newPage')}
+            disabled={creating}
+            onClick={(e) => {
+              e.stopPropagation()
+              void handleQuickCreate()
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+              <path d="M8 3.2v9.6M3.2 8h9.6" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      {expanded && (
+        <div ref={bodyRef} className="mn-dsh-footer-body">
+          {snap.loading && !snap.loaded && (
+            <div className="mn-dsh-footer-note">{t('footerTree.loading')}</div>
+          )}
+          {snap.error && (
+            <div className="mn-dsh-footer-note error">
+              <span>{snap.error}</span>
+              <button
+                type="button"
+                className="mn-dsh-footer-retry"
+                onClick={() => void store.refresh()}
+              >
+                {t('footerTree.retry')}
+              </button>
+            </div>
+          )}
+          {!snap.loading && !snap.error && snap.loaded && snap.spaces.length === 0 && (
+            <div className="mn-dsh-footer-note">{t('footerTree.empty')}</div>
+          )}
+
+          {favorites.length > 0 && (
+            <div className="mn-dsh-footer-section">
+              <div className="mn-dsh-footer-section-label">{t('footerTree.favorites')}</div>
+              {favorites.map(page => (
+                <div
+                  key={`fav:${page.id}`}
+                  className={`mn-dsh-footer-row${snap.selectedPageId === page.id ? ' active' : ''}`}
+                  style={{ paddingLeft: 18 }}
+                  onClick={() => onSelectPage(page.id)}
+                  title={page.title || t('footerTree.untitled')}
+                >
+                  <span className="mn-dsh-footer-icon" aria-hidden="true">{pageGlyph(page)}</span>
+                  <span className="mn-dsh-footer-label">{page.title || t('footerTree.untitled')}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {snap.spaces.map((space) => {
+            const isOpen = expandedSpaces.has(space.id)
+            const roots = childrenByKey.get(`${space.id}::__root__`) ?? []
+            return (
+              <div key={space.id} className="mn-dsh-footer-section">
+                <div
+                  className="mn-dsh-footer-row space"
+                  onClick={() => toggleSpace(space.id)}
+                  title={space.name}
+                >
+                  <span className="mn-dsh-footer-chev" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
+                  <span className="mn-dsh-footer-icon" aria-hidden="true">{space.icon || '📁'}</span>
+                  <span className="mn-dsh-footer-label">{space.name}</span>
+                  <button
+                    type="button"
+                    className="mn-dsh-footer-add"
+                    title={t('footerTree.newPage')}
+                    aria-label={t('footerTree.newPage')}
+                    disabled={creating}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void handleQuickCreate(space.id, null)
+                    }}
+                  >
+                    +
+                  </button>
+                </div>
+                {isOpen && (
+                  roots.length > 0
+                    ? roots.map(p => renderPageRows(p, 1, new Set()))
+                    : <div className="mn-dsh-footer-note indent">{t('footerTree.empty')}</div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}

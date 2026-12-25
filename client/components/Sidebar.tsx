@@ -14,9 +14,12 @@ import type { ActiveWorkspaceHint, PageMeta, SpaceItem, TFn } from '../types'
 
 interface SidebarProps {
   t: TFn
+  mode?: 'drawer' | 'pinned'
+  pinned?: boolean
   width: number
   onWidthChange: (width: number) => void
   onCollapse: () => void
+  onTogglePin?: () => void
   spaces: SpaceItem[]
   pages: PageMeta[]
   activeWorkspaceHints: ActiveWorkspaceHint[]
@@ -40,7 +43,7 @@ type DropZone = 'before' | 'into' | 'after'
 
 export function Sidebar(props: SidebarProps): JSX.Element {
   const {
-    t, width, onWidthChange, onCollapse,
+    t, mode = 'pinned', pinned = mode === 'pinned', width, onWidthChange, onCollapse, onTogglePin,
     spaces, pages, activeWorkspaceHints, selectedPageId,
     onSelectPage, onOpenSearch, onOpenTrash,
     onCreateSpace, onEditSpace, onDeleteSpace,
@@ -284,20 +287,32 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   }
 
   return (
-    <aside ref={sidebarRef} className="mn-sidebar" style={{ width }}>
+    <aside ref={sidebarRef} className={`mn-sidebar${mode === 'drawer' ? ' drawer' : ''}`} style={{ width }}>
       <div className="mn-sidebar-top">
         <button type="button" className="mn-search-btn" onClick={onOpenSearch}>
           <span>🔍 {t('sidebar.search')}</span>
           <kbd>{t('sidebar.searchShortcut')}</kbd>
         </button>
+        {onTogglePin && (
+          <button
+            type="button"
+            className={`mn-icon-btn${pinned ? ' active' : ''}`}
+            title={pinned ? t('drawer.unpin') : t('drawer.pin')}
+            aria-label={pinned ? t('drawer.unpin') : t('drawer.pin')}
+            aria-pressed={pinned}
+            onClick={onTogglePin}
+          >
+            📌
+          </button>
+        )}
         <button
           type="button"
           className="mn-icon-btn"
-          title={t('sidebar.collapse')}
+          title={pinned ? t('sidebar.collapse') : t('drawer.close')}
           onClick={onCollapse}
-          aria-label={t('sidebar.collapse')}
+          aria-label={pinned ? t('sidebar.collapse') : t('drawer.close')}
         >
-          «
+          {pinned ? '«' : '✕'}
         </button>
       </div>
 

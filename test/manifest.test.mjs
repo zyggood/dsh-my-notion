@@ -83,16 +83,22 @@ describe('DSH plugin manifest, metadata, and bundle safety', () => {
     }
   })
 
-  it('registers list/hoc slots with options.id and keyed slots with options.key', () => {
+  it('registers list/hoc slots with options.id, keyed slots with options.key, omits fake-session slots, and registers contextMenus', () => {
     const clientCode = readFileSync(path.join(ROOT, 'lib/client.js'), 'utf8')
-    for (const slot of ['sidebar.panellist', 'shell.overlay', 'sidebar.session.action', 'sidebar.session.row.leading']) {
+    for (const slot of ['sidebar.panellist', 'shell.overlay', 'sidebar.footer.action']) {
       assert.match(clientCode, new RegExp(`name:["'\`]${slot.replace(/\./g, '\\.')}["'\`],\\s*id:`))
       assert.doesNotMatch(clientCode, new RegExp(`name:["'\`]${slot.replace(/\./g, '\\.')}["'\`],\\s*key:`))
     }
-    assert.match(clientCode, /name:["'`]conversation\.view["'`],[^}]*\bid:/)
-    assert.doesNotMatch(clientCode, /name:["'`]conversation\.view["'`],[^}]*\bkey:/)
     for (const keyedSlot of ['main', 'plugins.bundle.config']) {
       assert.match(clientCode, new RegExp(`name:["'\`]${keyedSlot.replace(/\./g, '\\.')}["'\`],\\s*key:`))
     }
+    // Route A: zero fake-session slot registrations.
+    for (const removedSlot of ['conversation.view', 'sidebar.session.action', 'sidebar.session.row.leading']) {
+      assert.ok(!clientCode.includes(removedSlot), `lib/client.js must not register removed slot ${removedSlot}`)
+    }
+    // Route A: optional workspace `...` context menu contribution is present.
+    assert.ok(clientCode.includes('contextMenus'), 'lib/client.js must register contextMenus contribution')
+    assert.ok(clientCode.includes('open-workspace'), 'lib/client.js must register open-workspace menu item')
+    assert.ok(clientCode.includes('new-workspace-page'), 'lib/client.js must register new-workspace-page menu item')
   })
 })

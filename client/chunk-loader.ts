@@ -22,6 +22,7 @@ declare global {
 }
 
 let cachedModule: EditorChunkModule | null = null
+let cachedHash: string | null = null
 let inflightPromise: Promise<EditorChunkModule> | null = null
 let capturedRequire: RequireFn | null = null
 
@@ -77,19 +78,26 @@ export function getLoadedEditorChunk(): EditorChunkModule | null {
   return cachedModule
 }
 
+function clearGlobalFactories(): void {
+  const reg = typeof window !== 'undefined' ? window.__DSH_MY_NOTION_CHUNKS__ : undefined
+  if (!reg?.factories) return
+  for (const key of Object.keys(reg.factories)) {
+    delete reg.factories[key]
+  }
+}
+
 export function loadEditorChunk(forceRetry = false): Promise<EditorChunkModule> {
   if (cachedModule && !forceRetry) return Promise.resolve(cachedModule)
   if (inflightPromise && !forceRetry) return inflightPromise
 
-  const already = evaluateRegisteredFactory()
-  if (already && !forceRetry) {
-    cachedModule = already
-    return Promise.resolve(already)
-  }
-
   inflightPromise = (async () => {
     const cacheTag = await fetchChunkHash()
+    if (!forceRetry && cachedModule && cachedHash === cacheTag) {
+      return cachedModule
+    }
     const url = `${EDITOR_CHUNK_URL}?v=${encodeURIComponent(cacheTag)}${forceRetry ? `&t=${Date.now()}` : ''}`
+
+    clearGlobalFactories()
 
     await new Promise<void>((resolve, reject) => {
       const existing = document.querySelector<HTMLScriptElement>('script[data-dsh-my-notion-chunk="editor"]')
@@ -109,6 +117,7 @@ export function loadEditorChunk(forceRetry = false): Promise<EditorChunkModule> 
       throw new Error('Editor chunk loaded but did not register a factory')
     }
     cachedModule = loaded
+    cachedHash = cacheTag
     return loaded
   })().finally(() => {
     inflightPromise = null
@@ -120,4 +129,8 @@ export function loadEditorChunk(forceRetry = false): Promise<EditorChunkModule> 
 export function cleanupChunkScripts(): void {
   const existing = document.querySelector<HTMLScriptElement>('script[data-dsh-my-notion-chunk="editor"]')
   if (existing) existing.remove()
+  cachedModule = null
+  cachedHash = null
+  inflightPromise = null
+  clearGlobalFactories()
 }

@@ -81,6 +81,7 @@ interface NotionEditorProps {
   allPages: PageMeta[]
   sidebarCollapsed: boolean
   hideTopbar?: boolean
+  topbarLeading?: JSX.Element | null
   topbarExtra?: JSX.Element | null
   availableDatabases?: DatabaseListItem[]
   dbRefreshKey?: number
@@ -111,6 +112,7 @@ interface HoveredBlock {
   pos: number
   nodeSize: number
   top: number
+  left: number
   el: HTMLElement
 }
 
@@ -160,30 +162,49 @@ function getTopLevelBlockAtY(editor: Editor, container: HTMLElement, clientY: nu
   const dom = editor.view.dom as HTMLElement
   const containerRect = container.getBoundingClientRect()
   const children = Array.from(dom.children) as HTMLElement[]
-  if (children.length === 0) return null
+  const count = Math.min(editor.state.doc.childCount, children.length)
+  if (count === 0) return null
 
+  const entries: { pos: number; nodeSize: number; el: HTMLElement; rect: DOMRect }[] = []
   let pos = 0
-  for (let i = 0; i < editor.state.doc.childCount; i++) {
+  for (let i = 0; i < count; i++) {
     const childNode = editor.state.doc.child(i)
     const el = children[i]
     if (!el) break
-    const rect = el.getBoundingClientRect()
-    if (clientY >= rect.top - 8 && clientY <= rect.bottom + 8) {
-      return {
-        pos,
-        nodeSize: childNode.nodeSize,
-        top: rect.top - containerRect.top + 2,
-        el,
-      }
-    }
+    entries.push({ pos, nodeSize: childNode.nodeSize, el, rect: el.getBoundingClientRect() })
     pos += childNode.nodeSize
   }
-  return null
+  if (entries.length === 0) return null
+
+  // Eliminate vertical dead zones using midpoints between consecutive blocks.
+  let chosen = entries[0]
+  if (clientY < entries[0].rect.top - 28 || clientY > entries[entries.length - 1].rect.bottom + 28) {
+    return null
+  }
+  for (let i = 0; i < entries.length; i++) {
+    const cur = entries[i]
+    const prevMid = i === 0 ? -Infinity : (entries[i - 1].rect.bottom + cur.rect.top) / 2
+    const nextMid = i === entries.length - 1 ? Infinity : (cur.rect.bottom + entries[i + 1].rect.top) / 2
+    if (clientY >= prevMid && clientY <= nextMid) {
+      chosen = cur
+      break
+    }
+  }
+
+  const blockLeft = Math.max(2, Math.round(chosen.rect.left - containerRect.left - 30))
+  const firstLineOffset = Math.min(4, Math.max(0, (Math.min(chosen.rect.height, 34) - 24) / 2))
+  return {
+    pos: chosen.pos,
+    nodeSize: chosen.nodeSize,
+    top: Math.round(chosen.rect.top - containerRect.top + firstLineOffset),
+    left: blockLeft,
+    el: chosen.el,
+  }
 }
 
 export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const {
-    t, bundle, allPages, sidebarCollapsed, hideTopbar = false, topbarExtra = null,
+    t, bundle, allPages, sidebarCollapsed, hideTopbar = false, topbarLeading = null, topbarExtra = null,
     availableDatabases, dbRefreshKey = 0,
     onExpandSidebar, onNavigatePage, onCreateChildPage, onTrashPage, onCopyLink,
     onPageSaved, onOpenRow, onOpenDatabasePage, onDatabasesChanged, onRowPropsUpdated, onToast,
@@ -221,8 +242,10 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const [dropIndicatorTop, setDropIndicatorTop] = useState<number | null>(null)
   const dropTargetIndexRef = useRef<number | null>(null)
   const didDragRef = useRef(false)
+  const leaveTimerRef = useRef<number | null>(null)
 
   const editorWrapRef = useRef<HTMLDivElement | null>(null)
+  const titleInputRef = useRef<HTMLInputElement | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const coverInputRef = useRef<HTMLInputElement | null>(null)
   const pageIdRef = useRef(page.id)
@@ -563,6 +586,17 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     }
   }, [bundle, page, editor, flushSave])
 
+  // Auto-focus title input when opening a brand-new blank untitled page.
+  useEffect(() => {
+    if (hideTopbar) return
+    if (!page.title && (!page.plainText || !page.plainText.trim())) {
+      const raf = window.requestAnimationFrame(() => {
+        titleInputRef.current?.focus()
+      })
+      return () => { window.cancelAnimationFrame(raf) }
+    }
+  }, [page.id, page.title, page.plainText, hideTopbar])
+
   // Load parent database schema + relation targets for full-page opened row.
   useEffect(() => {
     if (!bundle.databaseId || hideTopbar) {
@@ -589,7 +623,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     setRowProps(bundle.rowProperties ?? {})
   }, [bundle.page.id, bundle.rowProperties])
 
-  // Close popovers on outside click.
+  // Close popovers on outside click & clean up hover-leave timer on unmount.
   useEffect(() => {
     const close = () => {
       setIconPickerOpen(false)
@@ -598,7 +632,13 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       setBlockMenuPos(null)
     }
     window.addEventListener('click', close)
-    return () => window.removeEventListener('click', close)
+    return () => {
+      window.removeEventListener('click', close)
+      if (leaveTimerRef.current !== null) {
+        window.clearTimeout(leaveTimerRef.current)
+        leaveTimerRef.current = null
+      }
+    }
   }, [])
 
   // Dismiss database embed picker on Escape.
@@ -816,14 +856,30 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       return
     }
     if (action === 'bg') {
-      editor.view.dispatch(
-        editor.state.tr.setNodeMarkup(block.pos, undefined, { ...node.attrs, bgColor: extra || null }),
-      )
-      scheduleSave({ contentJson: editor.getJSON() })
+      try {
+        editor.view.dispatch(
+          editor.state.tr.setNodeMarkup(block.pos, undefined, { ...node.attrs, bgColor: extra || null }),
+        )
+        scheduleSave({ contentJson: editor.getJSON() })
+      } catch {
+        // Ignore nodes that do not support bgColor (e.g., atom blocks / hr).
+      }
       return
     }
     if (action === 'turn') {
-      editor.chain().focus(block.pos + 1).run()
+      let focusPos = Math.min(block.pos + 1, editor.state.doc.content.size)
+      if (!node.isTextblock) {
+        let found: number | null = null
+        node.descendants((child, relPos) => {
+          if (found === null && child.isTextblock) {
+            found = block.pos + 1 + relPos + 1
+            return false
+          }
+          return true
+        })
+        if (found !== null) focusPos = found
+      }
+      editor.chain().focus(focusPos).run()
       if (extra === 'paragraph') editor.chain().focus().setParagraph().run()
       else if (extra === 'h1') editor.chain().focus().setHeading({ level: 1 }).run()
       else if (extra === 'h2') editor.chain().focus().setHeading({ level: 2 }).run()
@@ -853,7 +909,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       {!hideTopbar && (
       <header className="mn-topbar">
         <div className="mn-topbar-left">
-          {sidebarCollapsed && (
+          {topbarLeading}
+          {!topbarLeading && sidebarCollapsed && (
             <button
               type="button"
               className="mn-icon-btn"
@@ -895,48 +952,59 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
               </span>
             ))}
           </nav>
-          {topbarExtra}
         </div>
 
         <div className="mn-topbar-right">
           <span className={`mn-save-status${saveStatus === 'error' ? ' error' : ''}`}>
             {saveLabel}
           </span>
+          {topbarExtra}
           <button
             type="button"
-            className={`mn-icon-btn${isFavorite ? ' active' : ''}`}
+            className={`mn-icon-btn${isFavorite ? ' fav-active' : ''}`}
             title={isFavorite ? t('page.unfavorite') : t('page.favorite')}
+            aria-label={isFavorite ? t('page.unfavorite') : t('page.favorite')}
             onClick={() => {
               const next = !isFavorite
               setIsFavorite(next)
               scheduleSave({ isFavorite: next }, true)
             }}
           >
-            {isFavorite ? '★' : '☆'}
-          </button>
-          <button
-            type="button"
-            className={`mn-icon-btn${isFullWidth ? ' active' : ''}`}
-            title={isFullWidth ? t('page.normalWidth') : t('page.fullWidth')}
-            onClick={() => {
-              const next = !isFullWidth
-              setIsFullWidth(next)
-              scheduleSave({ isFullWidth: next }, true)
-            }}
-          >
-            ↔
+            <svg width="15" height="15" viewBox="0 0 16 16" fill={isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 2.1l1.78 3.6 3.98.58-2.88 2.8.68 3.96L8 11.17l-3.56 1.87.68-3.96-2.88-2.8 3.98-.58L8 2.1z" />
+            </svg>
           </button>
           <div style={{ position: 'relative' }} onClick={e => e.stopPropagation()}>
             <button
               type="button"
               className="mn-icon-btn"
               title={t('sidebar.more')}
+              aria-label={t('sidebar.more')}
               onClick={() => setActionsMenuOpen(v => !v)}
             >
-              ⋯
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <circle cx="3.5" cy="8" r="1.25" />
+                <circle cx="8" cy="8" r="1.25" />
+                <circle cx="12.5" cy="8" r="1.25" />
+              </svg>
             </button>
             {actionsMenuOpen && (
               <div className="mn-popover abs" style={{ right: 0, top: 34 }}>
+                <button
+                  type="button"
+                  className="mn-menu-item"
+                  onClick={() => {
+                    const next = !isFullWidth
+                    setIsFullWidth(next)
+                    scheduleSave({ isFullWidth: next }, true)
+                    setActionsMenuOpen(false)
+                  }}
+                >
+                  <span className="mn-menu-icon">↔</span>
+                  <span style={{ flex: 1 }}>{t('page.fullWidth')}</span>
+                  {isFullWidth && <span style={{ fontWeight: 700, color: 'var(--dsw-alias-state-business-primary, #4f46e5)' }}>✓</span>}
+                </button>
+                <div className="mn-menu-sep" />
                 <button type="button" className="mn-menu-item" onClick={() => void handleCopyMarkdown()}>
                   <span className="mn-menu-icon">↓</span>
                   <span>{t('page.copyMarkdown')}</span>
@@ -1159,6 +1227,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
             )}
 
             <input
+              ref={titleInputRef}
               type="text"
               className="mn-title-input"
               value={title}
@@ -1227,22 +1296,49 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
           <div
             ref={editorWrapRef}
             className="mn-editor-wrap"
+            onMouseEnter={() => {
+              if (leaveTimerRef.current !== null) {
+                window.clearTimeout(leaveTimerRef.current)
+                leaveTimerRef.current = null
+              }
+            }}
             onMouseMove={(e) => {
+              if (leaveTimerRef.current !== null) {
+                window.clearTimeout(leaveTimerRef.current)
+                leaveTimerRef.current = null
+              }
               if (!editor || !editorWrapRef.current || draggingBlock) return
               if ((e.target as HTMLElement | null)?.closest('.mn-block-handle')) return
               const hit = getTopLevelBlockAtY(editor, editorWrapRef.current, e.clientY)
               setHoveredBlock(hit)
             }}
             onMouseLeave={() => {
-              if (!blockMenuPos && !draggingBlock) setHoveredBlock(null)
+              if (blockMenuPos || draggingBlock) return
+              if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current)
+              leaveTimerRef.current = window.setTimeout(() => {
+                leaveTimerRef.current = null
+                setHoveredBlock(null)
+              }, 180)
             }}
           >
             {hoveredBlock && (
               <button
                 type="button"
                 className="mn-block-handle"
-                style={{ top: hoveredBlock.top }}
+                style={{ top: hoveredBlock.top, left: hoveredBlock.left }}
                 title="Drag to move · Click for options"
+                onMouseEnter={() => {
+                  if (leaveTimerRef.current !== null) {
+                    window.clearTimeout(leaveTimerRef.current)
+                    leaveTimerRef.current = null
+                  }
+                }}
+                onMouseMove={() => {
+                  if (leaveTimerRef.current !== null) {
+                    window.clearTimeout(leaveTimerRef.current)
+                    leaveTimerRef.current = null
+                  }
+                }}
                 onMouseDown={(e) => {
                   if (e.button !== 0) return
                   e.preventDefault()
@@ -1362,11 +1458,16 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         }}
       />
 
-      {/* Slash Command / Inline Page Link Popover */}
-      {triggerMenu && editor && (
+      {/* Slash Command / Inline Page Link Popover (portaled to body) */}
+      {triggerMenu && editor && typeof document !== 'undefined' && createPortal(
         <div
           className="mn-popover"
-          style={{ left: triggerMenu.left, top: triggerMenu.top, width: 268 }}
+          style={{
+            left: Math.max(8, Math.min(triggerMenu.left, window.innerWidth - 280)),
+            top: Math.max(8, Math.min(triggerMenu.top, window.innerHeight - 320)),
+            width: 268,
+            zIndex: 9100,
+          }}
           onMouseDown={e => e.preventDefault()}
         >
           {triggerMenu.kind === 'slash' ? (
@@ -1407,7 +1508,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
               ))
             )
           )}
-        </div>
+        </div>,
+        document.body,
       )}
 
       {/* Selection Bubble Toolbar */}
@@ -1561,14 +1663,15 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         </div>
       )}
 
-      {/* 6-dot Block Action Menu */}
-      {blockMenuPos && (
+      {/* 6-dot Block Action Menu (portaled to body for reliable Electron clicking) */}
+      {blockMenuPos && typeof document !== 'undefined' && createPortal(
         <div
           className="mn-popover"
           style={{
-            left: Math.min(blockMenuPos.x, window.innerWidth - 230),
-            top: Math.min(blockMenuPos.y, window.innerHeight - 360),
+            left: Math.max(8, Math.min(blockMenuPos.x, window.innerWidth - 230)),
+            top: Math.max(8, Math.min(blockMenuPos.y, window.innerHeight - 360)),
             width: 215,
+            zIndex: 9200,
           }}
           onClick={e => e.stopPropagation()}
         >
@@ -1626,7 +1729,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
             <span className="mn-menu-icon">🗑️</span>
             <span>{t('block.delete')}</span>
           </button>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

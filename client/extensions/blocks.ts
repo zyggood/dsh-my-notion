@@ -17,7 +17,7 @@ export const BlockBackground = Extension.create({
   addGlobalAttributes() {
     return [
       {
-        types: ['paragraph', 'heading', 'blockquote', 'callout', 'toggle'],
+        types: ['paragraph', 'heading', 'blockquote', 'callout', 'toggle', 'bulletList', 'orderedList', 'taskList', 'codeBlock'],
         attributes: {
           bgColor: {
             default: null,

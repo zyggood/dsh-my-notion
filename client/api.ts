@@ -3,13 +3,10 @@
  */
 import type {
   BootstrapPayload,
-  CreateSessionPageInput,
-  CreateSessionPageResult,
-  OverviewPayload,
+  EnsureWorkspaceSpaceResult,
   PageBundle,
   PageMeta,
   SearchResultItem,
-  SessionsMapPayload,
   SpaceItem,
   UploadResult,
 } from './types'
@@ -46,6 +43,10 @@ export const notionApi = {
 
   deleteSpace(id: string) {
     return postJson<{ id: string; deleted: boolean }>('/api/dsh-my-notion/spaces/delete', { id })
+  },
+
+  ensureWorkspaceSpace(input: { workspacePath: string; workspaceName?: string | null; icon?: string }) {
+    return postJson<EnsureWorkspaceSpaceResult>('/api/dsh-my-notion/spaces/ensure-workspace', input)
   },
 
   getPage(id: string, signal?: AbortSignal) {
@@ -104,22 +105,6 @@ export const notionApi = {
 
   search(query: string, opts: { spaceId?: string; limit?: number } = {}, signal?: AbortSignal) {
     return postJson<SearchResultItem[]>('/api/dsh-my-notion/search', { query, ...opts }, signal)
-  },
-
-  getSessionsMap(signal?: AbortSignal) {
-    return postJson<SessionsMapPayload>('/api/dsh-my-notion/sessions/map', {}, signal)
-  },
-
-  createSessionPage(input: CreateSessionPageInput = {}) {
-    return postJson<CreateSessionPageResult>('/api/dsh-my-notion/pages/create-session-page', input as Record<string, unknown>)
-  },
-
-  getPageBySession(sessionId: string, signal?: AbortSignal) {
-    return postJson<PageBundle | { page: null }>('/api/dsh-my-notion/pages/by-session', { sessionId }, signal)
-  },
-
-  getOverview(input: { spaceId?: string } = {}, signal?: AbortSignal) {
-    return postJson<OverviewPayload>('/api/dsh-my-notion/overview', input, signal)
   },
 
   async uploadImage(file: File | Blob, filename?: string): Promise<UploadResult> {

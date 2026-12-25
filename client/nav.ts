@@ -6,7 +6,6 @@ export const CLIENT_INJECT = Object.freeze(['slots', 'locale', 'layout'])
 export const PACKAGE_NAME = 'dsh-my-notion'
 export const LOCALE_NS = 'dsh-my-notion'
 export const EDITOR_LOCALE_NS = 'dsh-my-notion.editor'
-export const CONV_VIEW_ID = 'my-notion'
 export const PANEL_ORDER = 85
 
 export const CHUNK_VERSION = '0.1.0'

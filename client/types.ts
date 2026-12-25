@@ -74,63 +74,15 @@ export interface WorkspaceEntry {
   name: string
 }
 
-export interface SessionPageMapping {
-  sessionId: string
-  pageId: string
-  title: string
-  icon: string | null
-  kind: 'page' | 'database'
-  ownedDatabaseId: string | null
-  spaceId: string
-}
-
-export interface SessionsMapPayload {
-  bySessionId: Record<string, SessionPageMapping>
-  workspaces: WorkspaceEntry[]
-}
-
-export interface OverviewDatabaseItem {
-  id: string
-  spaceId: string
-  pageId: string
-  title: string
-  icon: string | null
-  description: string
-  isInline: boolean
-  rowCount: number
-  sessionId: string | null
-  rootSessionId: string | null
-  createdAt: number
-  updatedAt: number
-}
-
-export interface OverviewPayload {
-  spaces: SpaceItem[]
-  workspaces: WorkspaceEntry[]
-  favorites: PageMeta[]
-  recent: PageMeta[]
-  databases: OverviewDatabaseItem[]
-  trashCount: number
-}
-
-export interface CreateSessionPageInput {
-  workspaceId?: string | null
-  cwd?: string | null
-  workspaceName?: string | null
-  kind?: 'page' | 'database'
-  template?: 'blank' | 'tasks' | 'notes'
-  title?: string
-  icon?: string | null
-  attachSessionId?: string | null
-}
-
-export interface CreateSessionPageResult {
-  page: PageFull
-  sessionId: string
+export interface EnsureWorkspaceSpaceResult {
   space: SpaceItem
-  database?: Record<string, unknown>
-  view?: Record<string, unknown>
-  mapping: SessionPageMapping
+  created: boolean
+}
+
+export interface WorkspaceIntent {
+  workspacePath: string
+  workspaceName?: string | null
+  action: 'open' | 'create-page'
 }
 
 export interface ActiveWorkspaceHint {
@@ -186,35 +138,22 @@ export interface SwitcherController {
   selectPage(pageId: string): void
 }
 
+export interface FooterTreeSnapshot {
+  spaces: SpaceItem[]
+  pages: PageMeta[]
+  selectedPageId: string | null
+  activeSpaceId: string | null
+}
+
 export interface EditorWorkspaceProps {
   t: TFn
   switcher: SwitcherController
   pendingPageId?: string | null
   onClearPendingPage?: () => void
-}
-
-export interface OverviewPanelProps {
-  t: TFn
-  switcher: SwitcherController
-  pendingPageId?: string | null
-  onClearPendingPage?: () => void
-  onOpenSession?: (sessionId: string, pageId?: string) => void
-  onMappingChange?: (mapping: SessionPageMapping) => void
-  onPagesTrashed?: (pageIds: readonly string[]) => void
-  onRefreshSessionMap?: () => void
-}
-
-export interface SessionPageViewProps {
-  t: TFn
-  sessionId: string
-  switcher: SwitcherController
-  pendingPageId?: string | null
-  onClearPendingPage?: () => void
-  onOpenSession?: (sessionId: string) => void
-  onMappingChange?: (mapping: SessionPageMapping) => void
-  onPageUpdated?: (pageId: string, patch: { title?: string; icon?: string | null }) => void
-  onPagesTrashed?: (pageIds: readonly string[]) => void
-  onMountChange?: (delta: number) => void
+  pendingWorkspaceIntent?: WorkspaceIntent | null
+  onClearPendingWorkspaceIntent?: () => void
+  onTreeSync?: (snapshot: FooterTreeSnapshot) => void
+  subscribeExternalTrash?: (listener: (trashedIds: readonly string[]) => void) => () => void
 }
 
 export interface QuickSwitcherProps {
@@ -230,8 +169,6 @@ export interface LocaleRegistryLike {
 
 export interface EditorChunkModule {
   Workspace: (props: EditorWorkspaceProps) => JSX.Element
-  OverviewPanel: (props: OverviewPanelProps) => JSX.Element
-  SessionPageView: (props: SessionPageViewProps) => JSX.Element
   QuickSwitcher: (props: QuickSwitcherProps) => JSX.Element
   registerFullLocales: (locale: LocaleRegistryLike, namespace?: string) => { t: TFn; dispose: () => void }
 }

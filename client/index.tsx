@@ -1,11 +1,11 @@
 /**
- * `dsh-my-notion` client boot shell (zero TipTap/ProseMirror, target < 32 KB).
+ * `dsh-my-notion` client boot shell (zero TipTap/ProseMirror, target ~15-20 KB).
  *
- * Full 280+ key `locale/en.json` + `locale/zh.json` dictionaries load lazily
- * inside `lib/editor-chunk.js` under `EDITOR_LOCALE_NS`.
+ * Registers only the 4 official DSH slots plus an optional workspace `...`
+ * context menu contribution. The full Notion workspace & TipTap editor load
+ * lazily inside `lib/editor-chunk.js`.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { Component, useCallback, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
 
 import {
   bindShellRequire,
@@ -15,9 +15,9 @@ import {
 } from './chunk-loader'
 import { PanelIcon } from './Icon'
 import { MiniCard } from './MiniCard'
+import { SidebarFooterTree, createFooterTreeStore } from './components/SidebarFooterTree'
 import {
   CLIENT_INJECT,
-  CONV_VIEW_ID,
   EDITOR_LOCALE_NS,
   LOCALE_NS,
   PACKAGE_NAME,
@@ -25,17 +25,15 @@ import {
   readActivePanelId,
   type LayoutLike,
 } from './nav'
-import { createSessionMapStore, type SessionMapStore } from './session-map'
 import { SHELL_DICTS } from './shell-locales'
 import { SHELL_STYLES } from './shell-styles'
 import type {
-  CreateSessionPageInput,
-  CreateSessionPageResult,
   EditorChunkModule,
+  FooterTreeSnapshot,
   LocaleRegistryLike,
   SwitcherController,
   TFn,
-  WorkspaceEntry,
+  WorkspaceIntent,
 } from './types'
 
 interface ClientContext {
@@ -46,6 +44,7 @@ interface ClientContext {
   locale: LocaleRegistryLike
   layout: LayoutLike
   get?(name: string): any
+  inject?(services: string[], callback: (scoped: any) => void): unknown
   effect(effect: () => () => void, label?: string): unknown
 }
 
@@ -64,101 +63,6 @@ function installStyles(): () => void {
   return () => {
     tag.remove()
   }
-}
-
-function getOptional<T = any>(ctx: ClientContext, name: string): T | undefined {
-  try {
-    return typeof ctx.get === 'function' ? ctx.get(name) : (ctx as any)[name]
-  } catch {
-    return undefined
-  }
-}
-
-function setConversationPreferredView(sessionId: string, view = CONV_VIEW_ID): void {
-  try {
-    localStorage.setItem(
-      `dsh.conversation.${sessionId}`,
-      JSON.stringify({ draft: '', view, viewRequest: null }),
-    )
-  } catch {
-    // Ignore storage unavailability.
-  }
-}
-
-function resolveActiveWorkspaceTarget(
-  ctx: ClientContext,
-  sessionMap: SessionMapStore,
-): { workspaceId?: string | null; cwd?: string | null; workspaceName?: string | null } {
-  const known = sessionMap.getWorkspaces()
-  const wsService = getOptional(ctx, 'workspaces')
-  const sessService = getOptional(ctx, 'sessions')
-
-  // 1. Check live workspaces service if exposed.
-  try {
-    const snap = wsService?.getSnapshot?.() ?? wsService?.snapshot
-    const items: any[] = Array.isArray(snap?.items) ? snap.items : []
-    if (items.length > 0) {
-      const currentSid = sessService?.getSnapshot?.()?.currentId ?? sessService?.currentId
-      const owned = currentSid ? items.find(w => Array.isArray(w?.sessionIds) && w.sessionIds.includes(currentSid)) : null
-      const pick = owned || items[0]
-      if (pick) {
-        return {
-          workspaceId: pick.workspaceId ?? pick.id ?? null,
-          cwd: pick.path ?? pick.cwd ?? null,
-          workspaceName: pick.title ?? pick.name ?? null,
-        }
-      }
-    }
-  } catch {
-    // Fall back to cached workspace list.
-  }
-
-  // 2. Match current session cwd against cached workspaces.
-  try {
-    const sSnap = sessService?.getSnapshot?.()
-    const currentSid = sSnap?.currentId
-    const cwd = currentSid ? sSnap?.byId?.[currentSid]?.cwd : undefined
-    if (typeof cwd === 'string' && cwd) {
-      const match = known.find((w: WorkspaceEntry) => w.path.toLowerCase() === cwd.toLowerCase())
-      return { workspaceId: match?.id ?? null, cwd, workspaceName: match?.name ?? null }
-    }
-  } catch {
-    // Ignore.
-  }
-
-  // 3. First workspace from Host sessions/map.
-  const first = known[0]
-  return first ? { workspaceId: first.id ?? null, cwd: first.path, workspaceName: first.name } : {}
-}
-
-function openDshSession(ctx: ClientContext, sessionId: string): void {
-  setConversationPreferredView(sessionId, CONV_VIEW_ID)
-  try {
-    ctx.layout.selectPanel(null)
-  } catch {
-    // Ignore.
-  }
-  const uiWorkspace = getOptional(ctx, 'uiWorkspace')
-  if (typeof uiWorkspace?.openSession === 'function') {
-    try {
-      uiWorkspace.openSession(sessionId)
-    } catch {
-      // Ignore navigation error.
-    }
-  }
-}
-
-async function createSessionPageRequest(input: CreateSessionPageInput): Promise<CreateSessionPageResult> {
-  const res = await fetch('/api/dsh-my-notion/pages/create-session-page', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(input),
-  })
-  const envelope = await res.json().catch(() => null)
-  if (!envelope?.ok) {
-    throw new Error(envelope?.error?.message || `HTTP ${res.status}`)
-  }
-  return envelope.value as CreateSessionPageResult
 }
 
 function createSwitcherController(): SwitcherController {
@@ -212,194 +116,107 @@ function PageSkeleton(): JSX.Element {
   )
 }
 
-function SessionRowIcon(props: { sessionId?: string; sessionMap: SessionMapStore }): JSX.Element | null {
-  const { sessionId, sessionMap } = props
-  const [, setTick] = useState(() => sessionMap.getVersion())
-
-  useEffect(() => sessionMap.subscribe(() => setTick(sessionMap.getVersion())), [sessionMap])
-
-  if (!sessionId) return null
-  const entry = sessionMap.get(sessionId)
-  if (!entry) return null
-  const glyph = entry.icon || (entry.kind === 'database' ? '📊' : '📄')
-  return <span className="mn-row-icon" aria-hidden="true">{glyph}</span>
+interface PanelErrorBoundaryProps {
+  shellT: TFn
+  onRetry: () => void
+  children: ReactNode
 }
 
-function NewDocActionWrapper(props: {
-  wide?: boolean
-  children?: unknown
-  t: TFn
-  ctx: ClientContext
-  sessionMap: SessionMapStore
-}): JSX.Element {
-  const { wide = true, children, t, ctx, sessionMap } = props
-  const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
-  const [pos, setPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 })
-  const btnRef = useRef<HTMLButtonElement | null>(null)
-  const popRef = useRef<HTMLDivElement | null>(null)
+interface PanelErrorBoundaryState {
+  error: Error | null
+}
 
-  const toggle = useCallback(() => {
-    if (busy) return
-    setErr(null)
-    setOpen((prev) => {
-      if (!prev && btnRef.current) {
-        const rect = btnRef.current.getBoundingClientRect()
-        const left = wide ? Math.min(rect.left, window.innerWidth - 210) : Math.min(rect.right + 8, window.innerWidth - 210)
-        const top = wide ? rect.bottom + 6 : Math.max(8, rect.top)
-        setPos({ top, left: Math.max(8, left) })
-      }
-      return !prev
-    })
-  }, [busy, wide])
+class PanelErrorBoundary extends Component<PanelErrorBoundaryProps, PanelErrorBoundaryState> {
+  state: PanelErrorBoundaryState = { error: null }
 
-  useEffect(() => {
-    if (!open) return
-    const onDocDown = (e: MouseEvent) => {
-      const target = e.target as Node | null
-      if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return
-      setOpen(false)
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', onDocDown, true)
-    document.addEventListener('keydown', onKey, true)
-    return () => {
-      document.removeEventListener('mousedown', onDocDown, true)
-      document.removeEventListener('keydown', onKey, true)
-    }
-  }, [open])
-
-  const handleCreate = async (kind: 'page' | 'database', template?: 'blank' | 'tasks' | 'notes') => {
-    setBusy(true)
-    setErr(null)
-    try {
-      const ws = resolveActiveWorkspaceTarget(ctx, sessionMap)
-      const created = await createSessionPageRequest({
-        ...ws,
-        kind,
-        ...(template ? { template } : {}),
-      })
-      sessionMap.setMapping(created.mapping)
-      setOpen(false)
-      openDshSession(ctx, created.sessionId)
-    } catch (error) {
-      setErr(error instanceof Error ? error.message : t('newDoc.error'))
-    } finally {
-      setBusy(false)
-    }
+  static getDerivedStateFromError(error: unknown): PanelErrorBoundaryState {
+    return { error: error instanceof Error ? error : new Error(String(error)) }
   }
 
-  return (
-    <div className={`mn-new-session-hoc${wide ? '' : ' rail'}`}>
-      <div className="mn-new-session-native">{children as any}</div>
-      <button
-        ref={btnRef}
-        type="button"
-        className="mn-new-doc-btn"
-        title={t('newDoc.tooltip')}
-        aria-label={t('newDoc.tooltip')}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={busy}
-        onClick={toggle}
-      >
-        {busy ? '…' : '📄'}
-      </button>
-      {open && typeof document !== 'undefined' && createPortal(
-        <div
-          ref={popRef}
-          className="mn-doc-popover"
-          role="menu"
-          style={{ top: pos.top, left: pos.left }}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            className="mn-doc-popover-item"
-            disabled={busy}
-            onClick={() => void handleCreate('page')}
-          >
-            <span>📄</span>
-            <span>{busy ? t('newDoc.creating') : t('newDoc.newPage')}</span>
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('[dsh-my-notion] panel error:', error, info)
+  }
+
+  private handleRetry = (): void => {
+    this.setState({ error: null })
+    this.props.onRetry()
+  }
+
+  render(): ReactNode {
+    const { error } = this.state
+    if (!error) return this.props.children
+    const { shellT } = this.props
+    const stackPreview = typeof error.stack === 'string'
+      ? error.stack.split('\n').slice(0, 6).join('\n')
+      : ''
+    return (
+      <div className="mn-shell-wrap" role="alert">
+        <div className="mn-shell-status">
+          <h3>{shellT('shell.errorTitle')}</h3>
+          <p>{error.message || shellT('shell.errorBody')}</p>
+          {stackPreview && <pre className="mn-error-stack">{stackPreview}</pre>}
+          <button type="button" className="mn-shell-btn primary" onClick={this.handleRetry}>
+            {shellT('shell.retry')}
           </button>
-          <div className="mn-doc-popover-sep" />
-          <button
-            type="button"
-            role="menuitem"
-            className="mn-doc-popover-item"
-            disabled={busy}
-            onClick={() => void handleCreate('database', 'blank')}
-          >
-            <span>📊</span>
-            <span>{t('newDoc.blankDb')}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="mn-doc-popover-item"
-            disabled={busy}
-            onClick={() => void handleCreate('database', 'tasks')}
-          >
-            <span>✅</span>
-            <span>{t('newDoc.tasksDb')}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="mn-doc-popover-item"
-            disabled={busy}
-            onClick={() => void handleCreate('database', 'notes')}
-          >
-            <span>📝</span>
-            <span>{t('newDoc.notesDb')}</span>
-          </button>
-          {err && <div className="mn-doc-popover-err">{err}</div>}
-        </div>,
-        document.body,
-      )}
-    </div>
-  )
+        </div>
+      </div>
+    )
+  }
 }
 
 function useEditorChunk(ensureLocales: (mod: EditorChunkModule) => TFn, enabled = true) {
   const [chunk, setChunk] = useState<EditorChunkModule | null>(() => getLoadedEditorChunk())
   const [error, setError] = useState<string | null>(null)
-  const [editorT, setEditorT] = useState<TFn | null>(() => {
-    const loaded = getLoadedEditorChunk()
-    return loaded ? ensureLocales(loaded) : null
-  })
+  const [editorT, setEditorT] = useState<TFn | null>(null)
 
   const load = useCallback((forceRetry = false) => {
     setError(null)
     loadEditorChunk(forceRetry)
       .then((mod) => {
-        setEditorT(() => ensureLocales(mod))
+        const boundT = ensureLocales(mod)
+        setEditorT(() => boundT)
         setChunk(mod)
       })
       .catch(err => setError(err instanceof Error ? err.message : String(err)))
   }, [ensureLocales])
 
   useEffect(() => {
-    if (enabled && !chunk) load(false)
-  }, [enabled, chunk, load])
+    if (!enabled) return
+    if (chunk && !editorT) {
+      const boundT = ensureLocales(chunk)
+      setEditorT(() => boundT)
+      return
+    }
+    if (!chunk) load(false)
+  }, [enabled, chunk, editorT, ensureLocales, load])
 
   return { chunk, editorT, error, load }
 }
 
-function LazyOverviewHost(props: {
+function LazyWorkspaceHost(props: {
   shellT: TFn
   ensureLocales: (mod: EditorChunkModule) => TFn
   switcher: SwitcherController
-  sessionMap: SessionMapStore
-  ctx: ClientContext
   onMountChange: (delta: number) => void
   pendingPageId: string | null
   onClearPendingPage: () => void
+  pendingWorkspaceIntent: WorkspaceIntent | null
+  onClearPendingWorkspaceIntent: () => void
+  onTreeSync: (snapshot: FooterTreeSnapshot) => void
+  subscribeExternalTrash: (listener: (trashedIds: readonly string[]) => void) => () => void
 }): JSX.Element {
-  const { shellT, ensureLocales, switcher, sessionMap, ctx, onMountChange, pendingPageId, onClearPendingPage } = props
+  const {
+    shellT,
+    ensureLocales,
+    switcher,
+    onMountChange,
+    pendingPageId,
+    onClearPendingPage,
+    pendingWorkspaceIntent,
+    onClearPendingWorkspaceIntent,
+    onTreeSync,
+    subscribeExternalTrash,
+  } = props
   const { chunk, editorT, error, load } = useEditorChunk(ensureLocales, true)
 
   useEffect(() => {
@@ -423,67 +240,17 @@ function LazyOverviewHost(props: {
   }
 
   if (!chunk || !editorT) return <PageSkeleton />
-  const OverviewPanel = chunk.OverviewPanel
+  const Workspace = chunk.Workspace
   return (
-    <OverviewPanel
+    <Workspace
       t={editorT}
       switcher={switcher}
       pendingPageId={pendingPageId}
       onClearPendingPage={onClearPendingPage}
-      onOpenSession={(sessionId) => openDshSession(ctx, sessionId)}
-      onMappingChange={(mapping) => sessionMap.setMapping(mapping)}
-      onPagesTrashed={(ids) => sessionMap.removeByPageIds(ids)}
-      onRefreshSessionMap={() => void sessionMap.refresh()}
-    />
-  )
-}
-
-function LazySessionPageHost(props: {
-  sessionId: string
-  shellT: TFn
-  ensureLocales: (mod: EditorChunkModule) => TFn
-  switcher: SwitcherController
-  sessionMap: SessionMapStore
-  ctx: ClientContext
-  onConvMountChange: (delta: number) => void
-  pendingPageId: string | null
-  onClearPendingPage: () => void
-}): JSX.Element {
-  const { sessionId, shellT, ensureLocales, switcher, sessionMap, ctx, onConvMountChange, pendingPageId, onClearPendingPage } = props
-  const { chunk, editorT, error, load } = useEditorChunk(ensureLocales, true)
-
-  useEffect(() => {
-    onConvMountChange(1)
-    return () => onConvMountChange(-1)
-  }, [onConvMountChange])
-
-  if (error) {
-    return (
-      <div className="mn-shell-wrap">
-        <div className="mn-shell-status">
-          <h3>{shellT('shell.errorTitle')}</h3>
-          <p>{error}</p>
-          <button type="button" className="mn-shell-btn primary" onClick={() => load(true)}>
-            {shellT('shell.retry')}
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  if (!chunk || !editorT) return <PageSkeleton />
-  const SessionPageView = chunk.SessionPageView
-  return (
-    <SessionPageView
-      t={editorT}
-      sessionId={sessionId}
-      switcher={switcher}
-      pendingPageId={pendingPageId}
-      onClearPendingPage={onClearPendingPage}
-      onOpenSession={(sid) => openDshSession(ctx, sid)}
-      onMappingChange={(mapping) => sessionMap.setMapping(mapping)}
-      onPageUpdated={(pageId, patch) => sessionMap.updateByPageId(pageId, patch)}
-      onPagesTrashed={(ids) => sessionMap.removeByPageIds(ids)}
+      pendingWorkspaceIntent={pendingWorkspaceIntent}
+      onClearPendingWorkspaceIntent={onClearPendingWorkspaceIntent}
+      onTreeSync={onTreeSync}
+      subscribeExternalTrash={subscribeExternalTrash}
     />
   )
 }
@@ -547,8 +314,7 @@ function apply(ctx: ClientContext): void {
 
   const t = ctx.locale.bind(LOCALE_NS)
   const switcher = createSwitcherController()
-  const sessionMap = createSessionMapStore()
-  void sessionMap.fetchOnce()
+  const footerTreeStore = createFooterTreeStore()
 
   let fullLocaleHandle: { t: TFn; dispose: () => void } | null = null
   const ensureLocales = (mod: EditorChunkModule): TFn => {
@@ -559,9 +325,19 @@ function apply(ctx: ClientContext): void {
   }
 
   let panelMountedCount = 0
-  let convViewMountedCount = 0
   let pendingPageId: string | null = null
+  let pendingWorkspaceIntent: WorkspaceIntent | null = null
   const pendingListeners = new Set<() => void>()
+  const workspaceIntentListeners = new Set<() => void>()
+  const externalTrashListeners = new Set<(trashedIds: readonly string[]) => void>()
+
+  const subscribeExternalTrash = (listener: (trashedIds: readonly string[]) => void) => {
+    externalTrashListeners.add(listener)
+    return () => { externalTrashListeners.delete(listener) }
+  }
+  const notifyExternalTrash = (trashedIds: readonly string[]) => {
+    for (const fn of externalTrashListeners) fn(trashedIds)
+  }
 
   const setPendingPage = (pageId: string) => {
     pendingPageId = pageId
@@ -571,11 +347,16 @@ function apply(ctx: ClientContext): void {
     pendingPageId = null
     for (const fn of pendingListeners) fn()
   }
+  const setPendingWorkspaceIntent = (intent: WorkspaceIntent) => {
+    pendingWorkspaceIntent = intent
+    for (const fn of workspaceIntentListeners) fn()
+  }
+  const clearPendingWorkspaceIntent = () => {
+    pendingWorkspaceIntent = null
+    for (const fn of workspaceIntentListeners) fn()
+  }
   const onMountChange = (delta: number) => {
     panelMountedCount = Math.max(0, panelMountedCount + delta)
-  }
-  const onConvMountChange = (delta: number) => {
-    convViewMountedCount = Math.max(0, convViewMountedCount + delta)
   }
 
   const openPanel = (): void => {
@@ -586,13 +367,13 @@ function apply(ctx: ClientContext): void {
     }
   }
 
-  // Global Cmd/Ctrl+Shift+K hotkey: works in Overview AND in any My Notion conversation view.
+  // Global Cmd/Ctrl+Shift+K hotkey: active while My Notion panel or switcher is open.
   ctx.effect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
         const activePanel = readActivePanelId(ctx.layout)
         const isOurPanel = activePanel !== undefined ? activePanel === PACKAGE_NAME : panelMountedCount > 0
-        if (isOurPanel || convViewMountedCount > 0 || switcher.isOpen()) {
+        if (isOurPanel || switcher.isOpen()) {
           event.preventDefault()
           event.stopPropagation()
           switcher.toggle()
@@ -623,58 +404,52 @@ function apply(ctx: ClientContext): void {
 
   const MainPanel = (): JSX.Element => {
     const [pending, setPending] = useState<string | null>(pendingPageId)
+    const [intent, setIntent] = useState<WorkspaceIntent | null>(pendingWorkspaceIntent)
+    const [retryKey, setRetryKey] = useState(0)
     useEffect(() => {
-      const handler = () => setPending(pendingPageId)
-      pendingListeners.add(handler)
-      return () => { pendingListeners.delete(handler) }
+      const onPage = () => setPending(pendingPageId)
+      const onIntent = () => setIntent(pendingWorkspaceIntent)
+      pendingListeners.add(onPage)
+      workspaceIntentListeners.add(onIntent)
+      return () => {
+        pendingListeners.delete(onPage)
+        workspaceIntentListeners.delete(onIntent)
+      }
+    }, [])
+    const handleRetry = useCallback(() => {
+      cleanupChunkScripts()
+      setRetryKey(k => k + 1)
     }, [])
     return (
-      <LazyOverviewHost
-        shellT={t}
-        ensureLocales={ensureLocales}
-        switcher={switcher}
-        sessionMap={sessionMap}
-        ctx={ctx}
-        onMountChange={onMountChange}
-        pendingPageId={pending}
-        onClearPendingPage={clearPendingPage}
-      />
+      <PanelErrorBoundary shellT={t} onRetry={handleRetry}>
+        <LazyWorkspaceHost
+          key={retryKey}
+          shellT={t}
+          ensureLocales={ensureLocales}
+          switcher={switcher}
+          onMountChange={onMountChange}
+          pendingPageId={pending}
+          onClearPendingPage={clearPendingPage}
+          pendingWorkspaceIntent={intent}
+          onClearPendingWorkspaceIntent={clearPendingWorkspaceIntent}
+          onTreeSync={snap => footerTreeStore.applySync(snap)}
+          subscribeExternalTrash={subscribeExternalTrash}
+        />
+      </PanelErrorBoundary>
     )
   }
 
-  const ConvView = (props: { sessionId?: string }): JSX.Element => {
-    const [pending, setPending] = useState<string | null>(pendingPageId)
-    useEffect(() => {
-      const handler = () => setPending(pendingPageId)
-      pendingListeners.add(handler)
-      return () => { pendingListeners.delete(handler) }
-    }, [])
-    return (
-      <LazySessionPageHost
-        sessionId={props?.sessionId || ''}
-        shellT={t}
-        ensureLocales={ensureLocales}
-        switcher={switcher}
-        sessionMap={sessionMap}
-        ctx={ctx}
-        onConvMountChange={onConvMountChange}
-        pendingPageId={pending}
-        onClearPendingPage={clearPendingPage}
-      />
-    )
-  }
-
-  // 1. Overview & Trash panel entry
+  // 1. Sidebar panel list entry
   ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
     { name: 'sidebar.panellist', id: PACKAGE_NAME, order: PANEL_ORDER, label: () => t('panel.title'), locale: LOCALE_NS },
     (props: { size?: number; active?: boolean }) => <PanelIcon size={props?.size} active={props?.active} />,
   )) as () => void, 'my-notion: sidebar entry')
 
-  // 2. Main panel -> Lightweight Overview & Trash
+  // 2. Main panel -> Immersive single-column Notion workspace
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register(
     { name: 'main', key: PACKAGE_NAME, locale: LOCALE_NS },
     () => <MainPanel />,
-  )) as () => void, 'my-notion: main overview')
+  )) as () => void, 'my-notion: main workspace')
 
   // 3. Plugins page summary card
   ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(
@@ -688,27 +463,72 @@ function apply(ctx: ClientContext): void {
     () => <QuickSwitcherOverlay shellT={t} ensureLocales={ensureLocales} switcher={switcher} openPanel={openPanel} setPendingPage={setPendingPage} />,
   )) as () => void, 'my-notion: quick switcher overlay')
 
-  // 5. Sidebar New Session HOC -> adds compact 📄 menu button beside native New Session button
-  ctx.effect(() => ctx.slots.inject('sidebar.session.action', () => ctx.slots.register(
-    { name: 'sidebar.session.action', id: PACKAGE_NAME, locale: LOCALE_NS },
-    (props: { wide?: boolean; children?: unknown }) => (
-      <NewDocActionWrapper wide={props?.wide} t={t} ctx={ctx} sessionMap={sessionMap}>
-        {props?.children}
-      </NewDocActionWrapper>
+  // 5. Collapsible My Notion tree in DSH left sidebar footer (above Settings)
+  ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register(
+    { name: 'sidebar.footer.action', id: PACKAGE_NAME, order: -10, locale: LOCALE_NS },
+    (props: { wide?: boolean }) => (
+      <SidebarFooterTree
+        wide={props?.wide}
+        t={t}
+        store={footerTreeStore}
+        onSelectPage={(pageId) => {
+          setPendingPage(pageId)
+          openPanel()
+          switcher.selectPage(pageId)
+        }}
+        onOpenSearch={() => switcher.open()}
+        onOpenPanel={openPanel}
+        onPagesTrashed={notifyExternalTrash}
+      />
     ),
-  )) as () => void, 'my-notion: sidebar new page action')
+  )) as () => void, 'my-notion: sidebar footer tree')
 
-  // 6. Sidebar session row leading 14px icon for Page-backed sessions
-  ctx.effect(() => ctx.slots.inject('sidebar.session.row.leading', () => ctx.slots.register(
-    { name: 'sidebar.session.row.leading', id: PACKAGE_NAME, order: 10 },
-    (props: { sessionId?: string }) => <SessionRowIcon sessionId={props?.sessionId} sessionMap={sessionMap} />,
-  )) as () => void, 'my-notion: sidebar session row icon')
+  // 5. Optional DSH Workspace `...` context menu contribution
+  const registerContextMenu = (targetCtx: any) => {
+    const contextMenus = targetCtx?.contextMenus
+    if (!contextMenus || typeof contextMenus.register !== 'function') return
+    const dispose = contextMenus.register({
+      id: `${PACKAGE_NAME}:workspace`,
+      target: 'workspace',
+      order: 250,
+      resolve(target: { path?: string | null; displayTitle?: string | null } | null | undefined) {
+        if (!target?.path) return []
+        const workspacePath = target.path
+        const workspaceName = target.displayTitle ?? null
+        return [
+          {
+            id: `${PACKAGE_NAME}:open-workspace`,
+            label: t('contextMenu.openWorkspace'),
+            separatorBefore: true,
+            run() {
+              setPendingWorkspaceIntent({ workspacePath, workspaceName, action: 'open' })
+              openPanel()
+            },
+          },
+          {
+            id: `${PACKAGE_NAME}:new-workspace-page`,
+            label: t('contextMenu.newPage'),
+            run() {
+              setPendingWorkspaceIntent({ workspacePath, workspaceName, action: 'create-page' })
+              openPanel()
+            },
+          },
+        ]
+      },
+    })
+    if (typeof dispose === 'function') {
+      const owner = typeof targetCtx?.effect === 'function' ? targetCtx : ctx
+      owner.effect(() => dispose, 'my-notion: workspace context menu')
+    }
+  }
 
-  // 7. Conversation View tab ("My Notion")
-  ctx.effect(() => ctx.slots.inject('conversation.view', () => ctx.slots.register(
-    { name: 'conversation.view', scope: 'session', id: CONV_VIEW_ID, order: -10, label: () => t('conv.viewLabel'), locale: LOCALE_NS },
-    (props: { sessionId?: string }) => <ConvView sessionId={props?.sessionId} />,
-  )) as () => void, 'my-notion: conversation view')
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['contextMenus'], (scoped) => {
+      registerContextMenu(scoped)
+    })
+  } else if ((ctx as any).contextMenus) {
+    registerContextMenu(ctx)
+  }
 }
 
 declare const module: { exports: ClientModule }

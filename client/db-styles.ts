@@ -1488,7 +1488,11 @@ const DB_STYLE_ATTR = 'dsh-my-notion-database'
 
 export function ensureDatabaseStyles(): void {
   if (typeof document === 'undefined') return
-  if (document.querySelector(`style[data-plugin="${DB_STYLE_ATTR}"]`)) return
+  const existing = document.querySelector<HTMLStyleElement>(`style[data-plugin="${DB_STYLE_ATTR}"]`)
+  if (existing) {
+    if (existing.textContent !== DATABASE_STYLES) existing.textContent = DATABASE_STYLES
+    return
+  }
   const tag = document.createElement('style')
   tag.dataset.plugin = DB_STYLE_ATTR
   tag.textContent = DATABASE_STYLES

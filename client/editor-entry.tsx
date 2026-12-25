@@ -2,9 +2,11 @@
  * Lazy-loaded editor chunk entry (`lib/editor-chunk.js`).
  *
  * Injects full editor and Phase 2 database styles once when loaded, and exports
- * `{ Workspace, QuickSwitcher }` sharing the boot shell's single React instance.
+ * `{ Workspace, QuickSwitcher, registerFullLocales }` sharing the boot shell's
+ * single React instance.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 import en from '../locale/en.json'
 import zh from '../locale/zh.json'
@@ -12,10 +14,8 @@ import zh from '../locale/zh.json'
 import { notionApi } from './api'
 import { DatabaseView } from './components/DatabaseView'
 import { NotionEditor } from './components/NotionEditor'
-import { OverviewPanel } from './components/OverviewPanel'
 import { generateId } from './components/PropertyCell'
 import { QuickSwitcher } from './components/QuickSwitcher'
-import { SessionPageView } from './components/SessionPageView'
 import { SidePeekDrawer } from './components/SidePeekDrawer'
 import { Sidebar } from './components/Sidebar'
 import { SpaceModal } from './components/SpaceModal'
@@ -50,6 +50,32 @@ const FULL_DICTS: Record<string, Record<string, string>> = {
   zh: zh.client,
 }
 
+const DRAWER_PINNED_KEY = 'dsh-my-notion.drawer-pinned'
+
+function readInitialDrawerPinned(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(DRAWER_PINNED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeDrawerPinned(pinned: boolean): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(DRAWER_PINNED_KEY, pinned ? '1' : '0')
+    }
+  } catch {
+    // Ignore storage unavailability.
+  }
+}
+
+function normalizeWsPath(p: string | null | undefined): string {
+  if (!p) return ''
+  const trimmed = p.trim().replace(/[\\/]+$/, '')
+  return trimmed.toLowerCase()
+}
+
 function registerFullLocales(locale: LocaleRegistryLike, namespace = 'dsh-my-notion.editor'): { t: TFn; dispose: () => void } {
   let dispose = () => {}
   try {
@@ -64,15 +90,352 @@ const STYLE_ATTR = 'dsh-my-notion-editor'
 
 function ensureEditorStyles(): void {
   if (typeof document === 'undefined') return
-  if (document.querySelector(`style[data-plugin="${STYLE_ATTR}"]`)) return
+  const existing = document.querySelector<HTMLStyleElement>(`style[data-plugin="${STYLE_ATTR}"]`)
+  if (existing) {
+    if (existing.textContent !== EDITOR_STYLES) existing.textContent = EDITOR_STYLES
+    return
+  }
   const tag = document.createElement('style')
   tag.dataset.plugin = STYLE_ATTR
   tag.textContent = EDITOR_STYLES
   document.head.appendChild(tag)
 }
 
+interface WorkspaceTopbarLeadingProps {
+  t: TFn
+  drawerPinned: boolean
+  drawerOpen: boolean
+  onToggleDrawer: () => void
+  spaces: SpaceItem[]
+  activeSpace: SpaceItem | null
+  unboundWorkspaces: WorkspaceEntry[]
+  showCrumbSep?: boolean
+  onSelectSpace: (space: SpaceItem) => void
+  onBindWorkspace: (ws: WorkspaceEntry) => void
+  onCreateSpace: () => void
+  onOpenTrash: () => void
+}
+
+function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element {
+  const {
+    t, drawerPinned, drawerOpen, onToggleDrawer,
+    spaces, activeSpace, unboundWorkspaces, showCrumbSep = false,
+    onSelectSpace, onBindWorkspace, onCreateSpace, onOpenTrash,
+  } = props
+
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [pos, setPos] = useState<{ top: number; left: number }>({ top: 44, left: 14 })
+  const btnRef = useRef<HTMLButtonElement | null>(null)
+  const popRef = useRef<HTMLDivElement | null>(null)
+
+  const toggleMenu = () => {
+    setMenuOpen((prev) => {
+      if (!prev && btnRef.current) {
+        const rect = btnRef.current.getBoundingClientRect()
+        const left = Math.max(8, Math.min(rect.left, window.innerWidth - 280))
+        const top = Math.min(rect.bottom + 6, window.innerHeight - 160)
+        setPos({ top, left })
+      }
+      return !prev
+    })
+  }
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDocDown = (e: MouseEvent) => {
+      const target = e.target as Node | null
+      if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return
+      setMenuOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocDown, true)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDocDown, true)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [menuOpen])
+
+  return (
+    <div className="mn-topbar-leading">
+      <button
+        ref={btnRef}
+        type="button"
+        className={`mn-space-switcher-btn mn-no-drag${menuOpen ? ' open' : ''}`}
+        title={t('spaceSwitcher.title')}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={toggleMenu}
+      >
+        <span aria-hidden="true">{activeSpace?.icon || '🏠'}</span>
+        <span className="mn-space-switcher-name">{activeSpace?.name || t('panel.title')}</span>
+        <span className="mn-space-switcher-caret" aria-hidden="true">▾</span>
+      </button>
+      {showCrumbSep && <span className="mn-crumb-sep">/</span>}
+
+      {menuOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={popRef}
+          className="mn-portal-menu"
+          role="menu"
+          style={{ top: pos.top, left: pos.left, minWidth: 256, maxWidth: 320 }}
+        >
+          <div className="mn-menu-label">{t('spaceSwitcher.title')}</div>
+          {spaces.map((space) => {
+            const isActive = activeSpace?.id === space.id
+            return (
+              <button
+                key={space.id}
+                type="button"
+                role="menuitem"
+                className={`mn-menu-item${isActive ? ' active' : ''}`}
+                onClick={() => {
+                  setMenuOpen(false)
+                  onSelectSpace(space)
+                }}
+              >
+                <span className="mn-menu-icon">{space.icon}</span>
+                <span className="mn-menu-item-label">{space.name}</span>
+                {space.boundWorkspacePath && (
+                  <span className="mn-space-badge" title={space.boundWorkspacePath}>
+                    {t('sidebar.workspaceBound')}
+                  </span>
+                )}
+                {isActive && <span className="mn-menu-check" aria-hidden="true">✓</span>}
+              </button>
+            )
+          })}
+
+          {unboundWorkspaces.length > 0 && (
+            <>
+              <div className="mn-menu-sep" />
+              <div className="mn-menu-label">{t('spaceSwitcher.unboundWorkspaces')}</div>
+              {unboundWorkspaces.map((ws) => (
+                <button
+                  key={ws.path}
+                  type="button"
+                  role="menuitem"
+                  className="mn-menu-item"
+                  title={ws.path}
+                  onClick={() => {
+                    setMenuOpen(false)
+                    onBindWorkspace(ws)
+                  }}
+                >
+                  <span className="mn-menu-icon">📁</span>
+                  <span className="mn-menu-item-label">{ws.name}</span>
+                  <span className="mn-menu-hint">{t('spaceSwitcher.bindAndOpen')}</span>
+                </button>
+              ))}
+            </>
+          )}
+
+          <div className="mn-menu-sep" />
+          {!drawerPinned && (
+            <button
+              type="button"
+              role="menuitem"
+              className="mn-menu-item"
+              onClick={() => {
+                setMenuOpen(false)
+                onToggleDrawer()
+              }}
+            >
+              <span className="mn-menu-icon">☰</span>
+              <span className="mn-menu-item-label">{t('spaceSwitcher.manageTree')}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            className="mn-menu-item"
+            onClick={() => {
+              setMenuOpen(false)
+              onCreateSpace()
+            }}
+          >
+            <span className="mn-menu-icon">+</span>
+            <span className="mn-menu-item-label">{t('sidebar.newSpace')}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="mn-menu-item"
+            onClick={() => {
+              setMenuOpen(false)
+              onOpenTrash()
+            }}
+          >
+            <span className="mn-menu-icon">🗑️</span>
+            <span className="mn-menu-item-label">{t('sidebar.trash')}</span>
+          </button>
+        </div>,
+        document.body,
+      )}
+    </div>
+  )
+}
+
+interface WorkspaceTopbarActionsProps {
+  t: TFn
+  disabled?: boolean
+  onOpenSearch: () => void
+  onCreatePage: () => void
+  onCreateDatabase: (template: DatabaseTemplate) => void
+}
+
+function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element {
+  const { t, disabled = false, onOpenSearch, onCreatePage, onCreateDatabase } = props
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [pos, setPos] = useState<{ top: number; left: number }>({ top: 44, left: 0 })
+  const btnRef = useRef<HTMLButtonElement | null>(null)
+  const popRef = useRef<HTMLDivElement | null>(null)
+
+  const toggleMenu = () => {
+    if (disabled) return
+    setMenuOpen((prev) => {
+      if (!prev && btnRef.current) {
+        const rect = btnRef.current.getBoundingClientRect()
+        const menuWidth = 204
+        const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8))
+        const top = Math.min(rect.bottom + 6, window.innerHeight - 160)
+        setPos({ top, left })
+      }
+      return !prev
+    })
+  }
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDocDown = (e: MouseEvent) => {
+      const target = e.target as Node | null
+      if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return
+      setMenuOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocDown, true)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDocDown, true)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [menuOpen])
+
+  return (
+    <div className="mn-topbar-actions">
+      <button
+        ref={btnRef}
+        type="button"
+        className={`mn-topbar-new-btn mn-no-drag${menuOpen ? ' active' : ''}`}
+        title={t('topbar.newDoc')}
+        aria-label={t('topbar.newDoc')}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        disabled={disabled}
+        onClick={toggleMenu}
+      >
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+          <path d="M8 3.2v9.6M3.2 8h9.6" />
+        </svg>
+        <span>{t('topbar.newBtn')}</span>
+      </button>
+      <button
+        type="button"
+        className="mn-icon-btn mn-no-drag"
+        title={`${t('sidebar.search')} (Ctrl+Shift+K)`}
+        aria-label={t('sidebar.search')}
+        onClick={onOpenSearch}
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="M10.5 10.5L13.5 13.5" />
+        </svg>
+      </button>
+
+      {menuOpen && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={popRef}
+          className="mn-portal-menu"
+          role="menu"
+          style={{ top: pos.top, left: pos.left, width: 204 }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="mn-menu-item"
+            onClick={() => {
+              setMenuOpen(false)
+              onCreatePage()
+            }}
+          >
+            <span className="mn-menu-icon">📄</span>
+            <span className="mn-menu-item-label">{t('topbar.newPage')}</span>
+          </button>
+          <div className="mn-menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            className="mn-menu-item"
+            onClick={() => {
+              setMenuOpen(false)
+              onCreateDatabase('blank')
+            }}
+          >
+            <span className="mn-menu-icon">⊞</span>
+            <span className="mn-menu-item-label">{t('topbar.newBlankDb')}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="mn-menu-item"
+            onClick={() => {
+              setMenuOpen(false)
+              onCreateDatabase('tasks')
+            }}
+          >
+            <span className="mn-menu-icon">◫</span>
+            <span className="mn-menu-item-label">{t('topbar.newTasksDb')}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="mn-menu-item"
+            onClick={() => {
+              setMenuOpen(false)
+              onCreateDatabase('notes')
+            }}
+          >
+            <span className="mn-menu-icon">▦</span>
+            <span className="mn-menu-item-label">{t('topbar.newNotesDb')}</span>
+          </button>
+        </div>,
+        document.body,
+      )}
+    </div>
+  )
+}
+
 function Workspace(props: EditorWorkspaceProps): JSX.Element {
-  const { t, switcher, pendingPageId, onClearPendingPage } = props
+  const {
+    t,
+    switcher,
+    pendingPageId,
+    onClearPendingPage,
+    pendingWorkspaceIntent,
+    onClearPendingWorkspaceIntent,
+    onTreeSync,
+    subscribeExternalTrash,
+  } = props
 
   ensureEditorStyles()
   ensureDatabaseStyles()
@@ -86,6 +449,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   const [availableDatabases, setAvailableDatabases] = useState<DatabaseListItem[]>([])
   const [dbRefreshKey, setDbRefreshKey] = useState(0)
 
+  const [activeSpaceId, setActiveSpaceId] = useState<string | null>(null)
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null)
   const [currentBundle, setCurrentBundle] = useState<PageBundle | null>(null)
 
@@ -97,7 +461,8 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   const [peekRelationTargets, setPeekRelationTargets] = useState<Record<string, RelationTargetItem[]>>({})
 
   const [sidebarWidth, setSidebarWidth] = useState(258)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [drawerPinned, setDrawerPinned] = useState<boolean>(() => readInitialDrawerPinned())
+  const [drawerOpen, setDrawerOpen] = useState(false)
 
   const [spaceModal, setSpaceModal] = useState<{ mode: 'create' | 'edit'; space?: SpaceItem } | null>(null)
   const [trashOpen, setTrashOpen] = useState(false)
@@ -105,11 +470,22 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   const [trashLoading, setTrashLoading] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
+  const intentBusyRef = useRef(false)
+
   const showToast = useCallback((msg: string) => {
     setToast(msg)
     window.setTimeout(() => {
       setToast(prev => (prev === msg ? null : prev))
     }, 2200)
+  }, [])
+
+  const toggleDrawerPin = useCallback(() => {
+    setDrawerPinned((prev) => {
+      const next = !prev
+      writeDrawerPinned(next)
+      if (next) setDrawerOpen(false)
+      return next
+    })
   }, [])
 
   const refreshDatabases = useCallback(async () => {
@@ -125,11 +501,40 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     setSelectedPageId(pageId)
     try {
       const bundle = await notionApi.getPage(pageId)
+      setPages((prev) => {
+        const exists = prev.some(p => p.id === bundle.page.id)
+        return exists
+          ? prev.map(p => (p.id === bundle.page.id ? { ...p, ...bundle.page } : p))
+          : [...prev, { ...bundle.page }]
+      })
       setCurrentBundle(bundle)
+      setActiveSpaceId(bundle.page.spaceId)
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('common.error'))
     }
   }, [showToast, t])
+
+  const findLatestPageInSpace = useCallback((pageList: PageMeta[], spaceId: string): PageMeta | null => {
+    let best: PageMeta | null = null
+    for (const p of pageList) {
+      if (p.spaceId !== spaceId || p.isTrashed) continue
+      if (!best || p.updatedAt > best.updatedAt) best = p
+    }
+    return best
+  }, [])
+
+  const mergeSpace = useCallback((incoming: SpaceItem) => {
+    setSpaces((prev) => {
+      const exists = prev.some(s => s.id === incoming.id)
+      return exists ? prev.map(s => (s.id === incoming.id ? incoming : s)) : [...prev, incoming]
+    })
+    if (incoming.boundWorkspacePath) {
+      setActiveHints((prev) => {
+        if (prev.some(h => h.spaceId === incoming.id)) return prev
+        return [...prev, { spaceId: incoming.id, workspacePath: incoming.boundWorkspacePath! }]
+      })
+    }
+  }, [])
 
   const loadPeek = useCallback(async (pageId: string) => {
     try {
@@ -294,6 +699,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       if (initialId) {
         await openPage(initialId)
       } else {
+        setActiveSpaceId(data.spaces[0]?.id ?? null)
         setSelectedPageId(null)
         setCurrentBundle(null)
       }
@@ -310,13 +716,32 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Close floating drawer on Escape when open.
+  useEffect(() => {
+    if (drawerPinned || !drawerOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !switcher.isOpen() && !spaceModal && !trashOpen && !peekState) {
+        setDrawerOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('keydown', onKey) }
+  }, [drawerPinned, drawerOpen, switcher, spaceModal, trashOpen, peekState])
+
+  useEffect(() => {
+    if (loading || !onTreeSync) return
+    onTreeSync({ spaces, pages, selectedPageId, activeSpaceId })
+  }, [loading, spaces, pages, selectedPageId, activeSpaceId, onTreeSync])
+
   // Listen to Quick Switcher page selection events.
   useEffect(() => switcher.onSelectPage((pageId) => {
+    setDrawerOpen(false)
     void openPage(pageId)
   }), [switcher, openPage])
 
   useEffect(() => {
     if (pendingPageId && !loading) {
+      setDrawerOpen(false)
       void openPage(pendingPageId)
       onClearPendingPage?.()
     }
@@ -331,23 +756,52 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     }
   }, [])
 
-  const handleOpenTrash = () => {
+  // Keep Workspace synced when a page is trashed from the left sidebar footer tree.
+  useEffect(() => {
+    if (!subscribeExternalTrash) return
+    return subscribeExternalTrash((trashedIds) => {
+      const removed = new Set(trashedIds)
+      setPages((prev) => {
+        const remaining = prev.filter(p => !removed.has(p.id))
+        if (selectedPageId && removed.has(selectedPageId)) {
+          const fallback = (activeSpaceId ? findLatestPageInSpace(remaining, activeSpaceId) : null) ?? remaining[0] ?? null
+          if (fallback) {
+            void openPage(fallback.id)
+          } else {
+            setSelectedPageId(null)
+            setCurrentBundle(null)
+          }
+        }
+        return remaining
+      })
+      if (peekState && removed.has(peekState.pageId)) {
+        closePeek()
+      }
+      void refreshDatabases()
+      if (trashOpen) void refreshTrash()
+    })
+  }, [subscribeExternalTrash, selectedPageId, activeSpaceId, findLatestPageInSpace, openPage, peekState, closePeek, refreshDatabases, trashOpen, refreshTrash])
+
+  const handleOpenTrash = useCallback(() => {
+    setDrawerOpen(false)
     setTrashOpen(true)
     void refreshTrash()
-  }
+  }, [refreshTrash])
 
-  const handleCreatePage = async (spaceId: string, parentId: string | null) => {
+  const handleCreatePage = useCallback(async (spaceId: string, parentId: string | null) => {
     try {
       const bundle = await notionApi.createPage({ spaceId, parentId, title: '' })
       setPages(prev => [...prev, bundle.page])
+      setActiveSpaceId(spaceId)
       setSelectedPageId(bundle.page.id)
       setCurrentBundle(bundle)
+      if (!drawerPinned) setDrawerOpen(false)
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('common.error'))
     }
-  }
+  }, [drawerPinned, showToast, t])
 
-  const handleCreateDatabase = async (spaceId: string, parentId: string | null, template: DatabaseTemplate) => {
+  const handleCreateDatabase = useCallback(async (spaceId: string, parentId: string | null, template: DatabaseTemplate) => {
     const defaultTitles: Record<DatabaseTemplate, string> = {
       blank: t('db.template.blankTitle'),
       tasks: t('db.template.tasksTitle'),
@@ -362,12 +816,93 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
         isInline: false,
       })
       setPages(prev => [...prev, created.page])
+      setActiveSpaceId(spaceId)
       void refreshDatabases()
+      if (!drawerPinned) setDrawerOpen(false)
       await openPage(created.page.id)
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('common.error'))
     }
-  }
+  }, [drawerPinned, openPage, refreshDatabases, showToast, t])
+
+  // Consume Route A workspace context menu intents (open or create-page).
+  useEffect(() => {
+    if (!pendingWorkspaceIntent || loading || intentBusyRef.current) return
+    intentBusyRef.current = true
+    const intent = pendingWorkspaceIntent
+    onClearPendingWorkspaceIntent?.()
+
+    void (async () => {
+      try {
+        const res = await notionApi.ensureWorkspaceSpace({
+          workspacePath: intent.workspacePath,
+          workspaceName: intent.workspaceName ?? undefined,
+        })
+        mergeSpace(res.space)
+        setActiveSpaceId(res.space.id)
+        if (!drawerPinned) setDrawerOpen(false)
+
+        if (intent.action === 'create-page') {
+          await handleCreatePage(res.space.id, null)
+        } else {
+          const latest = findLatestPageInSpace(pages, res.space.id)
+          if (latest) {
+            await openPage(latest.id)
+          } else {
+            setSelectedPageId(null)
+            setCurrentBundle(null)
+          }
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : t('common.error'))
+      } finally {
+        intentBusyRef.current = false
+      }
+    })()
+  }, [
+    pendingWorkspaceIntent,
+    loading,
+    onClearPendingWorkspaceIntent,
+    mergeSpace,
+    drawerPinned,
+    handleCreatePage,
+    findLatestPageInSpace,
+    pages,
+    openPage,
+    showToast,
+    t,
+  ])
+
+  const handleSelectSpace = useCallback((space: SpaceItem) => {
+    setActiveSpaceId(space.id)
+    const latest = findLatestPageInSpace(pages, space.id)
+    if (latest) {
+      void openPage(latest.id)
+    } else {
+      setSelectedPageId(null)
+      setCurrentBundle(null)
+    }
+  }, [findLatestPageInSpace, openPage, pages])
+
+  const handleBindAndOpenWorkspace = useCallback(async (ws: WorkspaceEntry) => {
+    try {
+      const res = await notionApi.ensureWorkspaceSpace({
+        workspacePath: ws.path,
+        workspaceName: ws.name,
+      })
+      mergeSpace(res.space)
+      setActiveSpaceId(res.space.id)
+      const latest = findLatestPageInSpace(pages, res.space.id)
+      if (latest) {
+        await openPage(latest.id)
+      } else {
+        setSelectedPageId(null)
+        setCurrentBundle(null)
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('common.error'))
+    }
+  }, [findLatestPageInSpace, mergeSpace, openPage, pages, showToast, t])
 
   const handleDuplicatePage = async (source: PageMeta) => {
     try {
@@ -381,6 +916,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
         contentJson: orig.page.contentJson,
       })
       setPages(prev => [...prev, created.page])
+      setActiveSpaceId(source.spaceId)
       setSelectedPageId(created.page.id)
       setCurrentBundle(created)
     } catch (err) {
@@ -396,6 +932,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       if (selectedPageId === id) {
         const refreshed = await notionApi.getPage(id)
         setCurrentBundle(refreshed)
+        setActiveSpaceId(refreshed.page.spaceId)
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('common.error'))
@@ -425,8 +962,8 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
         closePeek()
       }
       if (selectedPageId && removed.has(selectedPageId)) {
-        const fallback = remaining[0]?.id ?? null
-        if (fallback) await openPage(fallback)
+        const fallback = findLatestPageInSpace(remaining, page.spaceId) ?? remaining[0] ?? null
+        if (fallback) await openPage(fallback.id)
         else {
           setSelectedPageId(null)
           setCurrentBundle(null)
@@ -448,7 +985,12 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   }
 
   const handlePageSaved = useCallback((savedPage: PageBundle['page'], backlinks: BacklinkItem[]) => {
-    setPages(prev => prev.map(p => (p.id === savedPage.id ? { ...savedPage } : p)))
+    setPages((prev) => {
+      const exists = prev.some(p => p.id === savedPage.id)
+      return exists
+        ? prev.map(p => (p.id === savedPage.id ? { ...p, ...savedPage } : p))
+        : [...prev, { ...savedPage }]
+    })
     setCurrentBundle((prev) => {
       if (!prev || prev.page.id !== savedPage.id) return prev
       return { ...prev, page: savedPage, backlinks }
@@ -473,6 +1015,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       if (modal.mode === 'create') {
         const created = await notionApi.createSpace(data)
         setSpaces(prev => [...prev, created])
+        setActiveSpaceId(created.id)
       } else if (modal.space) {
         const updated = await notionApi.updateSpace({ id: modal.space.id, ...data })
         setSpaces(prev => prev.map(s => (s.id === updated.id ? updated : s)))
@@ -495,13 +1038,101 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       if (currentBundle?.page.spaceId === space.id) {
         if (nextPages[0]) await openPage(nextPages[0].id)
         else {
+          setActiveSpaceId(nextSpaces[0]?.id ?? null)
           setSelectedPageId(null)
           setCurrentBundle(null)
         }
+      } else if (activeSpaceId === space.id) {
+        setActiveSpaceId(nextSpaces[0]?.id ?? null)
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('common.error'))
     }
+  }
+
+  const activeSpace = useMemo(
+    () => spaces.find(s => s.id === activeSpaceId) ?? spaces[0] ?? null,
+    [spaces, activeSpaceId],
+  )
+
+  const unboundWorkspaces = useMemo(() => {
+    const boundKeys = new Set(spaces.map(s => normalizeWsPath(s.boundWorkspacePath)).filter(Boolean))
+    return workspaces.filter(w => w.path && !boundKeys.has(normalizeWsPath(w.path)))
+  }, [spaces, workspaces])
+
+  const targetSpaceId = activeSpace?.id ?? spaces[0]?.id ?? null
+
+  const renderTopbarLeading = (showCrumbSep: boolean) => (
+    <WorkspaceTopbarLeading
+      t={t}
+      drawerPinned={drawerPinned}
+      drawerOpen={drawerOpen}
+      onToggleDrawer={() => setDrawerOpen(v => !v)}
+      spaces={spaces}
+      activeSpace={activeSpace}
+      unboundWorkspaces={unboundWorkspaces}
+      showCrumbSep={showCrumbSep}
+      onSelectSpace={handleSelectSpace}
+      onBindWorkspace={ws => void handleBindAndOpenWorkspace(ws)}
+      onCreateSpace={() => setSpaceModal({ mode: 'create' })}
+      onOpenTrash={handleOpenTrash}
+    />
+  )
+
+  const topbarActions = (
+    <WorkspaceTopbarActions
+      t={t}
+      disabled={!targetSpaceId}
+      onOpenSearch={() => switcher.open()}
+      onCreatePage={() => {
+        if (targetSpaceId) void handleCreatePage(targetSpaceId, null)
+      }}
+      onCreateDatabase={(tpl) => {
+        if (targetSpaceId) void handleCreateDatabase(targetSpaceId, null, tpl)
+      }}
+    />
+  )
+
+  const sidebarProps = {
+    t,
+    width: sidebarWidth,
+    onWidthChange: setSidebarWidth,
+    pinned: drawerPinned,
+    onTogglePin: toggleDrawerPin,
+    onCollapse: () => {
+      if (drawerPinned) {
+        writeDrawerPinned(false)
+        setDrawerPinned(false)
+        setDrawerOpen(false)
+      } else {
+        setDrawerOpen(false)
+      }
+    },
+    spaces,
+    pages,
+    activeWorkspaceHints: activeHints,
+    selectedPageId,
+    onSelectPage: (id: string) => {
+      if (!drawerPinned) setDrawerOpen(false)
+      void openPage(id)
+    },
+    onOpenSearch: () => {
+      if (!drawerPinned) setDrawerOpen(false)
+      switcher.open()
+    },
+    onOpenTrash: handleOpenTrash,
+    onCreateSpace: () => setSpaceModal({ mode: 'create' }),
+    onEditSpace: (space: SpaceItem) => setSpaceModal({ mode: 'edit', space }),
+    onDeleteSpace: (space: SpaceItem) => void handleDeleteSpace(space),
+    onCreatePage: (spaceId: string, parentId: string | null) => void handleCreatePage(spaceId, parentId),
+    onCreateDatabase: (spaceId: string, parentId: string | null, template: DatabaseTemplate) =>
+      void handleCreateDatabase(spaceId, parentId, template),
+    onMovePage: (id: string, targetSpaceId: string, targetParentId: string | null, sortOrder?: number) =>
+      void handleMovePage(id, targetSpaceId, targetParentId, sortOrder),
+    onToggleFavorite: (page: PageMeta) => void handleToggleFavorite(page),
+    onCopyLink: handleCopyLink,
+    onDuplicatePage: (page: PageMeta) => void handleDuplicatePage(page),
+    onTrashPage: (page: PageMeta) => void handleTrashPage(page),
   }
 
   if (loading) {
@@ -528,30 +1159,13 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
 
   return (
     <div className="mn-workspace">
-      {!sidebarCollapsed && (
-        <Sidebar
-          t={t}
-          width={sidebarWidth}
-          onWidthChange={setSidebarWidth}
-          onCollapse={() => setSidebarCollapsed(true)}
-          spaces={spaces}
-          pages={pages}
-          activeWorkspaceHints={activeHints}
-          selectedPageId={selectedPageId}
-          onSelectPage={id => void openPage(id)}
-          onOpenSearch={() => switcher.open()}
-          onOpenTrash={handleOpenTrash}
-          onCreateSpace={() => setSpaceModal({ mode: 'create' })}
-          onEditSpace={space => setSpaceModal({ mode: 'edit', space })}
-          onDeleteSpace={space => void handleDeleteSpace(space)}
-          onCreatePage={(spaceId, parentId) => void handleCreatePage(spaceId, parentId)}
-          onCreateDatabase={(spaceId, parentId, template) => void handleCreateDatabase(spaceId, parentId, template)}
-          onMovePage={(id, targetSpaceId, targetParentId, sortOrder) => void handleMovePage(id, targetSpaceId, targetParentId, sortOrder)}
-          onToggleFavorite={page => void handleToggleFavorite(page)}
-          onCopyLink={handleCopyLink}
-          onDuplicatePage={page => void handleDuplicatePage(page)}
-          onTrashPage={page => void handleTrashPage(page)}
-        />
+      {drawerPinned && <Sidebar mode="pinned" {...sidebarProps} />}
+
+      {!drawerPinned && drawerOpen && (
+        <>
+          <div className="mn-drawer-backdrop" onClick={() => setDrawerOpen(false)} />
+          <Sidebar mode="drawer" {...sidebarProps} />
+        </>
       )}
 
       {currentBundle ? (
@@ -559,16 +1173,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
           <div className="mn-main">
             <header className="mn-topbar">
               <div className="mn-topbar-left">
-                {sidebarCollapsed && (
-                  <button
-                    type="button"
-                    className="mn-icon-btn"
-                    title={t('sidebar.expand')}
-                    onClick={() => setSidebarCollapsed(false)}
-                  >
-                    »
-                  </button>
-                )}
+                {renderTopbarLeading(true)}
                 <nav className="mn-breadcrumbs" aria-label="Breadcrumb">
                   {currentBundle.breadcrumbs.map((crumb, idx) => (
                     <span key={crumb.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
@@ -588,21 +1193,28 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
                 </nav>
               </div>
               <div className="mn-topbar-right">
+                {topbarActions}
                 <button
                   type="button"
-                  className={`mn-icon-btn${currentBundle.page.isFavorite ? ' active' : ''}`}
+                  className={`mn-icon-btn${currentBundle.page.isFavorite ? ' fav-active' : ''}`}
                   title={currentBundle.page.isFavorite ? t('page.unfavorite') : t('page.favorite')}
+                  aria-label={currentBundle.page.isFavorite ? t('page.unfavorite') : t('page.favorite')}
                   onClick={() => void handleToggleFavorite(currentBundle.page)}
                 >
-                  {currentBundle.page.isFavorite ? '★' : '☆'}
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill={currentBundle.page.isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M8 2.1l1.78 3.6 3.98.58-2.88 2.8.68 3.96L8 11.17l-3.56 1.87.68-3.96-2.88-2.8 3.98-.58L8 2.1z" />
+                  </svg>
                 </button>
                 <button
                   type="button"
                   className="mn-icon-btn"
                   title={t('page.moveToTrash')}
+                  aria-label={t('page.moveToTrash')}
                   onClick={() => void handleTrashPage(currentBundle.page)}
                 >
-                  🗑️
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M2.8 4.2h10.4M6 4.2V3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.2M4.4 4.2l.6 8.2a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.6-8.2" />
+                  </svg>
                 </button>
               </div>
             </header>
@@ -620,13 +1232,23 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
                   setAvailableDatabases(prev => prev.map(d => (d.id === currentBundle.page.ownedDatabaseId ? { ...d, title: nextTitle } : d)))
                 }}
                 onSchemaChange={(nextSchema) => {
-                  setPages(prev => prev.map(p => (p.id === nextSchema.pageId ? { ...p, title: nextSchema.title, icon: nextSchema.icon } : p)))
-                  setCurrentBundle(prev => (prev && prev.page.id === nextSchema.pageId
-                    ? { ...prev, page: { ...prev.page, title: nextSchema.title, icon: nextSchema.icon } }
-                    : prev))
-                  setAvailableDatabases(prev => prev.map(d => (d.id === nextSchema.id
-                    ? { ...d, title: nextSchema.title, icon: nextSchema.icon }
-                    : d)))
+                  setPages((prev) => {
+                    const target = prev.find(p => p.id === nextSchema.pageId)
+                    if (!target || (target.title === nextSchema.title && target.icon === nextSchema.icon)) return prev
+                    return prev.map(p => (p.id === nextSchema.pageId ? { ...p, title: nextSchema.title, icon: nextSchema.icon } : p))
+                  })
+                  setCurrentBundle((prev) => {
+                    if (!prev || prev.page.id !== nextSchema.pageId) return prev
+                    if (prev.page.title === nextSchema.title && prev.page.icon === nextSchema.icon) return prev
+                    return { ...prev, page: { ...prev.page, title: nextSchema.title, icon: nextSchema.icon } }
+                  })
+                  setAvailableDatabases((prev) => {
+                    const target = prev.find(d => d.id === nextSchema.id)
+                    if (!target || (target.title === nextSchema.title && target.icon === nextSchema.icon)) return prev
+                    return prev.map(d => (d.id === nextSchema.id
+                      ? { ...d, title: nextSchema.title, icon: nextSchema.icon }
+                      : d))
+                  })
                 }}
               />
             </div>
@@ -636,10 +1258,12 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
             t={t}
             bundle={currentBundle}
             allPages={pages}
-            sidebarCollapsed={sidebarCollapsed}
+            sidebarCollapsed={!drawerPinned}
+            topbarLeading={renderTopbarLeading(true)}
+            topbarExtra={topbarActions}
             availableDatabases={availableDatabases}
             dbRefreshKey={dbRefreshKey}
-            onExpandSidebar={() => setSidebarCollapsed(false)}
+            onExpandSidebar={() => setDrawerOpen(true)}
             onNavigatePage={id => void openPage(id)}
             onCreateChildPage={(spaceId, parentId) => void handleCreatePage(spaceId, parentId)}
             onTrashPage={page => void handleTrashPage(page)}
@@ -656,19 +1280,20 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
         <div className="mn-main">
           <header className="mn-topbar">
             <div className="mn-topbar-left">
-              {sidebarCollapsed && (
-                <button type="button" className="mn-icon-btn" onClick={() => setSidebarCollapsed(false)}>»</button>
-              )}
+              {renderTopbarLeading(false)}
+            </div>
+            <div className="mn-topbar-right">
+              {topbarActions}
             </div>
           </header>
           <div className="mn-empty-state">
-            <h2>{t('page.empty.title')}</h2>
+            <h2>{activeSpace ? `${activeSpace.icon} ${activeSpace.name}` : t('page.empty.title')}</h2>
             <p>{t('page.empty.body')}</p>
-            {spaces[0] && (
+            {targetSpaceId && (
               <button
                 type="button"
                 className="mn-shell-btn primary"
-                onClick={() => void handleCreatePage(spaces[0].id, null)}
+                onClick={() => void handleCreatePage(targetSpaceId, null)}
               >
                 {t('sidebar.newPage')}
               </button>
@@ -761,8 +1386,6 @@ function QuickSwitcherStyled(props: Parameters<typeof QuickSwitcher>[0]): JSX.El
 
 export {
   Workspace,
-  OverviewPanel,
-  SessionPageView,
   QuickSwitcherStyled as QuickSwitcher,
   registerFullLocales,
 }
