@@ -1,0 +1,168 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import { createChunkReader, createRouteDefs, ROUTES } from '../lib/routes.js'
+import { createNotionService } from '../lib/service.js'
+import { createNotionStore } from '../lib/store.js'
+
+let tmpDir
+let store
+let byPath
+
+beforeEach(() => {
+  tmpDir = mkdtempSync(path.join(os.tmpdir(), 'dsh-my-notion-routes-'))
+  const fakeChunk = path.join(tmpDir, 'editor-chunk.js')
+  writeFileSync(fakeChunk, 'console.log("editor chunk stub");', 'utf8')
+
+  store = createNotionStore(tmpDir)
+  const chunkReader = createChunkReader(fakeChunk, '0.1.0')
+  const service = createNotionService({
+    store,
+    readWorkspaces: () => [{ path: '/proj/alpha', name: 'Alpha' }],
+    getChunkInfo: () => chunkReader.getInfo(),
+  })
+  const defs = createRouteDefs({ service, chunkReader })
+  byPath = new Map(defs.map(d => [d.path, d]))
+})
+
+afterEach(() => {
+  store?.close()
+  if (tmpDir) rmSync(tmpDir, { recursive: true, force: true })
+})
+
+async function post(routePath, body = {}) {
+  const def = byPath.get(routePath)
+  assert.ok(def, `missing route ${routePath}`)
+  const req = new Request(`http://localhost${routePath}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const res = await def.fetch(req)
+  const json = await res.json()
+  return { res, json }
+}
+
+describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
+  it('registers every required route path (32 total)', () => {
+    const routes = Object.values(ROUTES)
+    assert.equal(routes.length, 32, `expected 32 routes, got ${routes.length}`)
+    for (const route of routes) {
+      assert.ok(byPath.has(route), `route not registered: ${route}`)
+    }
+  })
+
+  it('handles bootstrap, space CRUD, page CRUD, move, trash, restore, purge, search, markdown', async () => {
+    const boot = await post(ROUTES.bootstrap)
+    assert.equal(boot.res.status, 200)
+    assert.equal(boot.json.ok, true)
+    assert.equal(boot.json.value.spaces.length, 1)
+    assert.equal(boot.json.value.workspaces.length, 1)
+    assert.ok(boot.json.value.chunkHash.length > 0)
+
+    const sp = await post(ROUTES.spacesCreate, { name: 'Docs', icon: '📚', boundWorkspacePath: '/proj/alpha' })
+    assert.equal(sp.json.ok, true)
+    const spaceId = sp.json.value.id
+
+    const spUp = await post(ROUTES.spacesUpdate, { id: spaceId, name: 'Product Docs' })
+    assert.equal(spUp.json.value.name, 'Product Docs')
+
+    const p1 = await post(ROUTES.pagesCreate, { spaceId, title: 'Overview' })
+    assert.equal(p1.json.ok, true)
+    const p1Id = p1.json.value.page.id
+
+    const p2 = await post(ROUTES.pagesCreate, { spaceId, parentId: p1Id, title: 'Details' })
+    const p2Id = p2.json.value.page.id
+
+    const saved = await post(ROUTES.pagesSave, {
+      id: p2Id,
+      title: 'Details v2',
+      contentJson: {
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hello HTTP routes' }] }],
+      },
+    })
+    assert.equal(saved.json.ok, true)
+
+    const got = await post(ROUTES.pagesGet, { id: p2Id })
+    assert.equal(got.json.value.page.title, 'Details v2')
+    assert.equal(got.json.value.breadcrumbs.length, 2)
+
+    const cycle = await post(ROUTES.pagesMove, { id: p1Id, targetParentId: p2Id })
+    assert.equal(cycle.res.status, 409)
+    assert.equal(cycle.json.ok, false)
+
+    const md = await post(ROUTES.pagesMarkdown, { id: p2Id })
+    assert.equal(md.json.ok, true)
+    assert.ok(md.json.value.markdown.includes('# Details v2'))
+    assert.ok(md.json.value.markdown.includes('Hello HTTP routes'))
+
+    const search = await post(ROUTES.search, { query: 'Hello HTTP' })
+    assert.equal(search.json.ok, true)
+    assert.equal(search.json.value.length, 1)
+
+    const trashed = await post(ROUTES.pagesTrash, { id: p2Id })
+    assert.equal(trashed.json.ok, true)
+    const trashList = await post(ROUTES.pagesTrashList)
+    assert.equal(trashList.json.value.length, 1)
+
+    const restored = await post(ROUTES.pagesRestore, { id: p2Id })
+    assert.equal(restored.json.ok, true)
+
+    await post(ROUTES.pagesTrash, { id: p2Id })
+    const purged = await post(ROUTES.pagesPurge, { id: p2Id })
+    assert.equal(purged.json.ok, true)
+
+    const spDel = await post(ROUTES.spacesDelete, { id: spaceId })
+    assert.equal(spDel.json.ok, true)
+  })
+
+  it('supports JSON base64 upload, raw binary upload, and asset GET headers', async () => {
+    const uploadDef = byPath.get(ROUTES.upload)
+    const assetDef = byPath.get(ROUTES.asset)
+
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 9, 8, 7, 6])
+    const jsonReq = new Request(`http://localhost${ROUTES.upload}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ base64: `data:image/png;base64,${png.toString('base64')}`, mimeType: 'image/png', filename: 'a.png' }),
+    })
+    const up1 = await (await uploadDef.fetch(jsonReq)).json()
+    assert.equal(up1.ok, true)
+    assert.equal(up1.value.deduplicated, false)
+
+    const binReq = new Request(`http://localhost${ROUTES.upload}`, {
+      method: 'POST',
+      headers: { 'content-type': 'image/png' },
+      body: png,
+    })
+    const up2 = await (await uploadDef.fetch(binReq)).json()
+    assert.equal(up2.ok, true)
+    assert.equal(up2.value.deduplicated, true)
+    assert.equal(up2.value.assetId, up1.value.assetId)
+
+    const getRes = await assetDef.fetch(new Request(`http://localhost${ROUTES.asset}?id=${up1.value.assetId}`))
+    assert.equal(getRes.status, 200)
+    assert.equal(getRes.headers.get('content-type'), 'image/png')
+    assert.equal(getRes.headers.get('cache-control'), 'private, max-age=31536000, immutable')
+    assert.equal(getRes.headers.get('x-content-type-options'), 'nosniff')
+    const outBytes = Buffer.from(await getRes.arrayBuffer())
+    assert.deepEqual(outBytes, png)
+
+    const badGet = await assetDef.fetch(new Request(`http://localhost${ROUTES.asset}?id=../workspace.sqlite`))
+    assert.equal(badGet.status, 400)
+  })
+
+  it('serves editor chunk JS with no-store header', async () => {
+    const def = byPath.get(ROUTES.editorChunk)
+    const res = await def.fetch(new Request(`http://localhost${ROUTES.editorChunk}`))
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('content-type'), 'application/javascript; charset=utf-8')
+    assert.equal(res.headers.get('cache-control'), 'no-store')
+    const body = await res.text()
+    assert.ok(body.includes('editor chunk stub'))
+  })
+})

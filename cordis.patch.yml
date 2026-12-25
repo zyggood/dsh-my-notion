@@ -1,0 +1,4 @@
+# dsh-my-notion — local-first Notion-style workspace for DeepSeek Harness.
+- insert:
+    - id: my-notion
+      name: dsh-my-notion

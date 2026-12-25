@@ -1,0 +1,20 @@
+# dsh-my-notion
+
+适用于 DeepSeek Harness（`0.3.0-rc.4`）的本地优先 Notion 风格知识库插件。
+
+## 本地安装
+
+```sh
+dsh plugin add file:/path/to/plugins/dsh-my-notion
+```
+
+## 开发与测试
+
+```sh
+npm install
+npm run typecheck
+npm run build
+npm test
+```
+
+详见 [docs/DETAIL.zh-CN.md](./docs/DETAIL.zh-CN.md)。
