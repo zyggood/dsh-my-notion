@@ -807,5 +807,49 @@ describe('backup helpers', () => {
 
     assert.equal(createBackup(store, { targetDir: '' }).ok, false)
     assert.equal(createBackup(store, { targetDir: path.parse(tmpRoot).root }).ok, false)
+
+    const sysDir = process.platform === 'win32'
+      ? path.join(process.env.SystemRoot || 'C:\\Windows', 'Temp', 'dsh-my-notion-blocked-backup')
+      : '/etc/dsh-my-notion-blocked-backup'
+    const sysBlocked = createBackup(store, { targetDir: sysDir })
+    assert.equal(sysBlocked.ok, false)
+    assert.equal(sysBlocked.error.code, 'invalid-target-dir')
+
+    const uncBlocked = createBackup(store, { targetDir: '\\\\server\\share' })
+    assert.equal(uncBlocked.ok, false)
+    assert.equal(uncBlocked.error.code, 'invalid-target-dir')
+  })
+
+  it('captures freshly committed WAL writes through store.backupTo and passes integrity check', () => {
+    const space = store.createSpace({ name: 'Live WAL Space', icon: '⚡' })
+    const page = store.createPage({
+      spaceId: space.id,
+      title: 'Fresh WAL Page',
+      contentJson: textDoc('committed right before backup'),
+    })
+    assert.equal(typeof store.backupTo, 'function')
+
+    const targetDir = path.join(tmpRoot, 'live-wal-backups')
+    const created = createBackup(store, { targetDir })
+    assert.equal(created.ok, true)
+
+    const validated = validateBackupIntegrity(created.value.backupDir)
+    assert.equal(validated.ok, true)
+    assert.equal(validated.value.valid, true)
+
+    const restoredDir = path.join(tmpRoot, 'restored-check')
+    mkdirSync(restoredDir, { recursive: true })
+    writeFileSync(
+      path.join(restoredDir, 'workspace.sqlite'),
+      readFileSync(path.join(created.value.backupDir, 'workspace.sqlite')),
+    )
+    const reopened = createNotionStore(restoredDir)
+    try {
+      const found = reopened.getPageRaw(page.id)
+      assert.ok(found)
+      assert.equal(found.title, 'Fresh WAL Page')
+    } finally {
+      reopened.close()
+    }
   })
 })

@@ -8,6 +8,7 @@ import { describe, it } from 'node:test'
 import { computeColumnAggregation, VALID_AGGREGATIONS } from '../lib/db-aggregations.js'
 import { evaluateFormula, parseFormula, validateFormula } from '../lib/formula.js'
 import { computeRollupValues, VALID_ROLLUP_FUNCTIONS } from '../lib/rollup.js'
+import { createNotionService } from '../lib/service.js'
 import { createNotionStore } from '../lib/store.js'
 
 const PROPERTIES = [
@@ -995,6 +996,215 @@ describe('Phase 2.5 integration with createNotionStore', () => {
     } finally {
       store.close()
       rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('evaluates nested formulaExpression references and hydrates rollups/formulas in getPage & mutations', () => {
+    const ctx = setupWorkspace()
+    const { store, tmpDir } = ctx
+    try {
+      const currentMain = store.getDatabase(ctx.mainDb.id)
+      const updatedDb = store.updateDatabase(ctx.mainDb.id, {
+        properties: [
+          ...currentMain.properties,
+          {
+            id: 'formulaNested',
+            name: 'Nested Total',
+            type: 'formula',
+            sortOrder: 9000,
+            formulaExpression: 'prop("Formula Total") + 100',
+          },
+        ],
+      })
+      assert.equal(updatedDb.ok, true)
+
+      const queried = store.queryDatabase({ databaseId: ctx.mainDb.id })
+      assert.equal(queried.ok, true)
+      const alpha = queried.value.rows.find(r => r.pageId === ctx.alpha.pageId)
+      assert.equal(alpha.properties.formulaTotal, 200)
+      assert.equal(alpha.properties.formulaNested, 300)
+
+      // Single-row lookup via store.getRowProperties & service.getPage includes computed values.
+      const rowProps = store.getRowProperties(ctx.alpha.pageId, updatedDb.value.database.properties)
+      assert.equal(rowProps.rollCost, 100)
+      assert.equal(rowProps.formulaTotal, 200)
+      assert.equal(rowProps.formulaNested, 300)
+
+      const service = createNotionService({ store })
+      const pageRes = service.getPage({ id: ctx.alpha.pageId })
+      assert.equal(pageRes.ok, true)
+      assert.equal(pageRes.value.rowProperties.rollCost, 100)
+      assert.equal(pageRes.value.rowProperties.formulaTotal, 200)
+      assert.equal(pageRes.value.rowProperties.formulaNested, 300)
+
+      // updateDatabaseRowProps returns refreshed computed properties.
+      const mut = store.updateDatabaseRowProps({
+        pageId: ctx.alpha.pageId,
+        properties: { qty: 6 },
+      })
+      assert.equal(mut.ok, true)
+      assert.equal(mut.value.row.properties.rollCost, 100)
+      assert.equal(mut.value.row.properties.formulaTotal, 600)
+      assert.equal(mut.value.row.properties.formulaNested, 700)
+    } finally {
+      store.close()
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('resolves rollup target meta fields when the target DB uses custom property IDs', () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'dsh-my-notion-rollup-meta-'))
+    const store = createNotionStore(tmpDir)
+    try {
+      const space = store.createSpace({ name: 'Meta Space', icon: '🔗' })
+      const targetCreated = store.createDatabase({ spaceId: space.id, title: 'Targets' })
+      assert.equal(targetCreated.ok, true)
+      const targetDbId = targetCreated.value.database.id
+
+      const targetUpdated = store.updateDatabase(targetDbId, {
+        properties: [
+          { id: 'custom_target_title', name: 'Target Name', type: 'title', sortOrder: 0 },
+          { id: 'custom_target_created', name: 'Created At', type: 'created_time', sortOrder: 1000 },
+        ],
+      })
+      assert.equal(targetUpdated.ok, true)
+
+      const t1 = store.createDatabaseRow({ databaseId: targetDbId, title: 'Item One' })
+      const t2 = store.createDatabaseRow({ databaseId: targetDbId, title: 'Item Two' })
+      assert.equal(t1.ok && t2.ok, true)
+
+      const sourceCreated = store.createDatabase({ spaceId: space.id, title: 'Sources' })
+      assert.equal(sourceCreated.ok, true)
+      const sourceDbId = sourceCreated.value.database.id
+
+      const sourceUpdated = store.updateDatabase(sourceDbId, {
+        properties: [
+          { id: 'title', name: 'Name', type: 'title', sortOrder: 0 },
+          { id: 'rel', name: 'Targets', type: 'relation', sortOrder: 1000, relationDatabaseId: targetDbId },
+          {
+            id: 'rollTitles',
+            name: 'Target Titles',
+            type: 'rollup',
+            sortOrder: 2000,
+            relationPropertyId: 'rel',
+            targetPropertyId: 'custom_target_title',
+            rollupFunction: 'show_original',
+          },
+          {
+            id: 'rollCreatedCount',
+            name: 'Created Count',
+            type: 'rollup',
+            sortOrder: 3000,
+            relationPropertyId: 'rel',
+            targetPropertyId: 'custom_target_created',
+            rollupFunction: 'count_values',
+          },
+        ],
+      })
+      assert.equal(sourceUpdated.ok, true)
+
+      const src = store.createDatabaseRow({
+        databaseId: sourceDbId,
+        title: 'Parent',
+        properties: { rel: [t1.value.row.pageId, t2.value.row.pageId] },
+      })
+      assert.equal(src.ok, true)
+      assert.deepEqual(src.value.row.properties.rollTitles, ['Item One', 'Item Two'])
+      assert.equal(src.value.row.properties.rollCreatedCount, 2)
+    } finally {
+      store.close()
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('normalizes -0 to +0 for dateBetween sub-unit negative deltas, floor, and ceil', () => {
+    const d1 = evaluated('dateBetween("2024-01-01T00:00:00.000Z", "2024-01-01T00:00:00.001Z", "seconds")')
+    const d2 = evaluated('dateBetween("2024-01-01T00:00:00.000Z", "2024-01-01T00:00:00.001Z", "days")')
+    const d3 = evaluated('dateBetween("2024-01-01T00:00:00.000Z", "2024-01-01T00:00:00.001Z", "minutes")')
+    assert.equal(Object.is(d1, 0), true)
+    assert.equal(Object.is(d2, 0), true)
+    assert.equal(Object.is(d3, 0), true)
+    assert.equal(Object.is(evaluated('floor(-0)'), 0), true)
+    assert.equal(Object.is(evaluated('ceil(-0.5)'), 0), true)
+  })
+
+  it('chunks rollup queries safely when linked target count exceeds 500', () => {
+    const db = new DatabaseSync(':memory:')
+    db.exec(`
+      CREATE TABLE pages (
+        id TEXT PRIMARY KEY,
+        title TEXT,
+        icon TEXT,
+        is_trashed INTEGER NOT NULL DEFAULT 0,
+        sort_order REAL,
+        created_at INTEGER,
+        updated_at INTEGER
+      );
+      CREATE TABLE page_properties (
+        page_id TEXT NOT NULL,
+        property_id TEXT NOT NULL,
+        value_json TEXT,
+        sort_number REAL,
+        PRIMARY KEY (page_id, property_id)
+      );
+      CREATE TABLE database_relations (
+        source_page_id TEXT NOT NULL,
+        property_id TEXT NOT NULL,
+        target_page_id TEXT NOT NULL,
+        PRIMARY KEY (source_page_id, property_id, target_page_id)
+      );
+    `)
+    try {
+      const insertPage = db.prepare(`
+        INSERT INTO pages (id, title, icon, is_trashed, sort_order, created_at, updated_at)
+        VALUES (?, ?, NULL, 0, ?, 1000, 1000)
+      `)
+      const insertProp = db.prepare(`
+        INSERT INTO page_properties (page_id, property_id, value_json, sort_number)
+        VALUES (?, ?, ?, ?)
+      `)
+      const insertRel = db.prepare(`
+        INSERT INTO database_relations (source_page_id, property_id, target_page_id)
+        VALUES (?, ?, ?)
+      `)
+
+      insertPage.run('src_big', 'Big Source', 0)
+      const count = 550
+      for (let i = 1; i <= count; i += 1) {
+        const tid = `tgt_${i}`
+        insertPage.run(tid, `Target ${i}`, i)
+        insertProp.run(tid, 'cost', JSON.stringify(i), i)
+        insertRel.run('src_big', 'rel', tid)
+      }
+
+      const schema = {
+        properties: [
+          { id: 'rel', name: 'Rel', type: 'relation' },
+          {
+            id: 'sumCost',
+            name: 'Sum Cost',
+            type: 'rollup',
+            relationPropertyId: 'rel',
+            targetPropertyId: 'cost',
+            rollupFunction: 'sum',
+          },
+          {
+            id: 'cnt',
+            name: 'Count',
+            type: 'rollup',
+            relationPropertyId: 'rel',
+            targetPropertyId: 'cost',
+            rollupFunction: 'count_values',
+          },
+        ],
+      }
+
+      const result = computeRollupValues(db, schema, ['src_big'])
+      const expectedSum = (count * (count + 1)) / 2
+      assert.equal(result.get('src_big').sumCost, expectedSum)
+      assert.equal(result.get('src_big').cnt, count)
+    } finally {
+      db.close()
     }
   })
 })
