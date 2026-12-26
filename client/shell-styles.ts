@@ -511,4 +511,18 @@ div:has(> [data-slot="sidebar.footer.action"] .mn-dsh-footer) {
   margin: 3px 6px;
   background: var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.08));
 }
+
+.mn-panel-icon-anchor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mn-panel-toggle-hint {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary, #8f959e);
+  white-space: nowrap;
+  pointer-events: none;
+}
 `

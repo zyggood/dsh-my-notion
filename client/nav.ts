@@ -54,3 +54,19 @@ export function readActivePanelId(layout: LayoutLike | null | undefined): string
   }
   return undefined
 }
+
+/**
+ * Determine whether the My Notion main panel is currently active.
+ */
+export function isPanelActive(layout: LayoutLike | null | undefined, fallbackActive = false): boolean {
+  const active = readActivePanelId(layout)
+  return active !== undefined ? active === PACKAGE_NAME : fallbackActive
+}
+
+/**
+ * Resolve the target panel ID when clicking the sidebar My Notion launcher:
+ * `null` returns to the AI conversation when active; otherwise opens My Notion.
+ */
+export function resolvePanelToggleTarget(layout: LayoutLike | null | undefined, fallbackActive = false): string | null {
+  return isPanelActive(layout, fallbackActive) ? null : PACKAGE_NAME
+}

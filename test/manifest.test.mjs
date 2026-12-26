@@ -85,7 +85,7 @@ describe('DSH plugin manifest, metadata, and bundle safety', () => {
 
   it('registers list/hoc slots with options.id, keyed slots with options.key, omits fake-session slots, and registers contextMenus', () => {
     const clientCode = readFileSync(path.join(ROOT, 'lib/client.js'), 'utf8')
-    for (const slot of ['sidebar.panellist', 'shell.overlay', 'sidebar.footer.action']) {
+    for (const slot of ['sidebar.panellist', 'sidebar.panellist.trailing', 'shell.overlay', 'sidebar.footer.action']) {
       assert.match(clientCode, new RegExp(`name:["'\`]${slot.replace(/\./g, '\\.')}["'\`],\\s*id:`))
       assert.doesNotMatch(clientCode, new RegExp(`name:["'\`]${slot.replace(/\./g, '\\.')}["'\`],\\s*key:`))
     }

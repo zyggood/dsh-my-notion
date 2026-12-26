@@ -5,7 +5,7 @@
  * context menu contribution. The full Notion workspace & TipTap editor load
  * lazily inside `lib/editor-chunk.js`.
  */
-import { Component, useCallback, useEffect, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 
 import {
   bindShellRequire,
@@ -22,6 +22,7 @@ import {
   LOCALE_NS,
   PACKAGE_NAME,
   PANEL_ORDER,
+  isPanelActive,
   readActivePanelId,
   type LayoutLike,
 } from './nav'
@@ -308,6 +309,37 @@ function QuickSwitcherOverlay(props: {
   )
 }
 
+function SidebarPanelLauncherIcon(props: {
+  size?: number
+  active?: boolean
+  isCurrentlyActive: (fallbackActive: boolean) => boolean
+  onClosePanel: () => void
+}): JSX.Element {
+  const { size, active, isCurrentlyActive, onClosePanel } = props
+  const hostRef = useRef<HTMLSpanElement | null>(null)
+  const activeRef = useRef(Boolean(active))
+  activeRef.current = Boolean(active)
+
+  useEffect(() => {
+    const btn = hostRef.current?.closest('button')
+    if (!btn || btn.getAttribute('role') === 'menuitem' || btn.closest('[role="menu"]') !== null) return
+    const onClickCapture = (event: MouseEvent) => {
+      if (!isCurrentlyActive(activeRef.current)) return
+      event.preventDefault()
+      event.stopPropagation()
+      onClosePanel()
+    }
+    btn.addEventListener('click', onClickCapture, true)
+    return () => { btn.removeEventListener('click', onClickCapture, true) }
+  }, [isCurrentlyActive, onClosePanel])
+
+  return (
+    <span ref={hostRef} className="mn-panel-icon-anchor">
+      <PanelIcon size={size} active={active} />
+    </span>
+  )
+}
+
 function apply(ctx: ClientContext): void {
   ctx.effect(installStyles, 'my-notion: shell stylesheet')
   ctx.effect(() => ctx.locale.register(LOCALE_NS, SHELL_DICTS), 'my-notion: shell dictionaries')
@@ -366,6 +398,18 @@ function apply(ctx: ClientContext): void {
       // Layout may not be ready during early boot.
     }
   }
+
+  const closePanel = (): void => {
+    if (switcher.isOpen()) switcher.close()
+    try {
+      ctx.layout.selectPanel(null)
+    } catch {
+      // Layout may not be ready during teardown/boot.
+    }
+  }
+
+  const isCurrentlyActive = (fallbackActive: boolean): boolean =>
+    isPanelActive(ctx.layout, fallbackActive || panelMountedCount > 0)
 
   // Global Cmd/Ctrl+Shift+K hotkey: active while My Notion panel or switcher is open.
   ctx.effect(() => {
@@ -439,11 +483,32 @@ function apply(ctx: ClientContext): void {
     )
   }
 
-  // 1. Sidebar panel list entry
+  // 1. Sidebar panel list entry (toggles back to AI conversation when active)
   ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
     { name: 'sidebar.panellist', id: PACKAGE_NAME, order: PANEL_ORDER, label: () => t('panel.title'), locale: LOCALE_NS },
-    (props: { size?: number; active?: boolean }) => <PanelIcon size={props?.size} active={props?.active} />,
+    (props: { size?: number; active?: boolean }) => (
+      <SidebarPanelLauncherIcon
+        size={props?.size}
+        active={props?.active}
+        isCurrentlyActive={isCurrentlyActive}
+        onClosePanel={closePanel}
+      />
+    ),
   )) as () => void, 'my-notion: sidebar entry')
+
+  // 1b. Non-interactive trailing hint inside the active expanded sidebar button
+  ctx.effect(() => ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register(
+    { name: 'sidebar.panellist.trailing', id: PACKAGE_NAME, locale: LOCALE_NS },
+    (props: { wide?: boolean; active?: boolean }) => {
+      if (!props?.wide || !props?.active) return null
+      return (
+        <span className="mn-panel-toggle-hint">
+          <span aria-hidden="true">⇄ </span>
+          {t('panel.backToChat')}
+        </span>
+      )
+    },
+  )) as () => void, 'my-notion: sidebar trailing hint')
 
   // 2. Main panel -> Immersive single-column Notion workspace
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register(

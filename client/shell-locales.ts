@@ -7,6 +7,7 @@
 export const SHELL_DICTS: Record<string, Record<string, string>> = {
   en: {
     'panel.title': 'My Notion',
+    'panel.backToChat': 'Chat',
     'mini.open': 'Open workspace',
     'mini.spaces': '{count} spaces',
     'mini.pages': '{count} pages',
@@ -37,6 +38,7 @@ export const SHELL_DICTS: Record<string, Record<string, string>> = {
   },
   zh: {
     'panel.title': 'My Notion',
+    'panel.backToChat': '返回对话',
     'mini.open': '打开工作区',
     'mini.spaces': '{count} 个空间',
     'mini.pages': '{count} 个页面',

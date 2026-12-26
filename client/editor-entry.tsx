@@ -52,6 +52,57 @@ const FULL_DICTS: Record<string, Record<string, string>> = {
 }
 
 const DRAWER_PINNED_KEY = 'dsh-my-notion.drawer-pinned'
+const LAST_PAGE_KEY = 'dsh-my-notion.last-page-id'
+const LAST_SPACE_KEY = 'dsh-my-notion.last-space-id'
+
+let lastPageIdMemory: string | null = null
+let lastSpaceIdMemory: string | null = null
+
+function readLastPageId(): string | null {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem(LAST_PAGE_KEY) || lastPageIdMemory
+    }
+  } catch {
+    // Ignore storage unavailability.
+  }
+  return lastPageIdMemory
+}
+
+function writeLastPageId(id: string | null): void {
+  lastPageIdMemory = id
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (id) localStorage.setItem(LAST_PAGE_KEY, id)
+      else localStorage.removeItem(LAST_PAGE_KEY)
+    }
+  } catch {
+    // Ignore storage unavailability.
+  }
+}
+
+function readLastSpaceId(): string | null {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem(LAST_SPACE_KEY) || lastSpaceIdMemory
+    }
+  } catch {
+    // Ignore storage unavailability.
+  }
+  return lastSpaceIdMemory
+}
+
+function writeLastSpaceId(id: string | null): void {
+  lastSpaceIdMemory = id
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (id) localStorage.setItem(LAST_SPACE_KEY, id)
+      else localStorage.removeItem(LAST_SPACE_KEY)
+    }
+  } catch {
+    // Ignore storage unavailability.
+  }
+}
 
 function readInitialDrawerPinned(): boolean {
   try {
@@ -722,14 +773,23 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       setActiveHints(data.activeWorkspaceHints)
       setAvailableDatabases(dbList)
 
+      const savedPageId = readLastPageId()
+      const savedSpaceId = readLastSpaceId()
       const initialId = preferredPageId && data.pages.some(p => p.id === preferredPageId)
         ? preferredPageId
-        : (data.pages[0]?.id ?? null)
+        : savedPageId && data.pages.some(p => p.id === savedPageId)
+          ? savedPageId
+          : (savedSpaceId ? findLatestPageInSpace(data.pages, savedSpaceId)?.id : null)
+            ?? (data.pages[0]?.id ?? null)
 
       if (initialId) {
         await openPage(initialId)
       } else {
-        setActiveSpaceId(data.spaces[0]?.id ?? null)
+        setActiveSpaceId(
+          savedSpaceId && data.spaces.some(s => s.id === savedSpaceId)
+            ? savedSpaceId
+            : (data.spaces[0]?.id ?? null),
+        )
         setSelectedPageId(null)
         setCurrentBundle(null)
       }
@@ -738,7 +798,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     } finally {
       setLoading(false)
     }
-  }, [openPage])
+  }, [openPage, findLatestPageInSpace])
 
   useEffect(() => {
     void loadBootstrap(pendingPageId)
@@ -757,6 +817,12 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey) }
   }, [drawerPinned, drawerOpen, switcher, spaceModal, trashOpen, peekState])
+
+  useEffect(() => {
+    if (loading) return
+    writeLastPageId(selectedPageId)
+    writeLastSpaceId(activeSpaceId)
+  }, [loading, selectedPageId, activeSpaceId])
 
   useEffect(() => {
     if (loading || !onTreeSync) return
