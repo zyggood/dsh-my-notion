@@ -119,6 +119,48 @@ describe('Page hierarchy, cycle prevention, trash cascade & restore', () => {
     assert.equal(store.getPageRaw(parent.id), null)
     assert.equal(service.listTrash().value.length, 0)
   })
+
+  it('cascade-restores same-batch descendants without restoring earlier deleted siblings, and empties trash cleanly', () => {
+    const spaceId = store.listSpaces()[0].id
+    const keepPage = service.createPage({ spaceId, title: 'KeepAlivePage' }).value.page
+    const parent = service.createPage({ spaceId, title: 'BatchParent' }).value.page
+    const earlierChild = service.createPage({ spaceId, parentId: parent.id, title: 'EarlierChild' }).value.page
+    const batchChild = service.createPage({ spaceId, parentId: parent.id, title: 'BatchChild' }).value.page
+    const batchGrand = service.createPage({ spaceId, parentId: batchChild.id, title: 'BatchGrand' }).value.page
+
+    // Trash earlierChild first in its own batch.
+    const firstTrash = service.trashPage(earlierChild.id)
+    assert.equal(firstTrash.ok, true)
+    assert.deepEqual(firstTrash.value.trashedIds, [earlierChild.id])
+
+    // Trash parent afterwards -> cascades only to live descendants (batchChild, batchGrand).
+    const secondTrash = service.trashPage(parent.id)
+    assert.equal(secondTrash.ok, true)
+    assert.equal(secondTrash.value.trashedIds.length, 3)
+    assert.ok(!secondTrash.value.trashedIds.includes(earlierChild.id))
+    assert.equal(service.listTrash().value.length, 4)
+
+    // Restore parent -> restores batchChild & batchGrand with hierarchy intact; earlierChild stays in Trash.
+    const restored = service.restorePage(parent.id)
+    assert.equal(restored.ok, true)
+    assert.equal(store.getPageRaw(batchChild.id).isTrashed, false)
+    assert.equal(store.getPageRaw(batchChild.id).parentId, parent.id)
+    assert.equal(store.getPageRaw(batchGrand.id).isTrashed, false)
+    assert.equal(store.getPageRaw(batchGrand.id).parentId, batchChild.id)
+    assert.equal(store.getPageRaw(earlierChild.id).isTrashed, true)
+    assert.equal(store.search('BatchChild').length, 1)
+    assert.equal(store.search('BatchGrand').length, 1)
+    assert.equal(store.search('EarlierChild').length, 0)
+    assert.equal(service.listTrash().value.length, 1)
+
+    // Empty trash removes earlierChild permanently while leaving live pages untouched.
+    const emptied = store.emptyTrash()
+    assert.equal(emptied.purgedCount, 1)
+    assert.equal(service.listTrash().value.length, 0)
+    assert.equal(store.getPageRaw(earlierChild.id), null)
+    assert.ok(store.getPageRaw(keepPage.id))
+    assert.equal(store.search('KeepAlivePage').length, 1)
+  })
 })
 
 describe('FTS5 + CJK substring search', () => {

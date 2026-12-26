@@ -1053,6 +1053,7 @@ export const DATABASE_STYLES = `
 }
 
 .mn-db-agg-select {
+  flex: 0 1 auto;
   max-width: 94px;
   min-width: 0;
   height: 22px;
@@ -1077,6 +1078,7 @@ export const DATABASE_STYLES = `
 }
 
 .mn-db-agg-value {
+  flex-shrink: 0;
   margin-left: auto;
   min-width: 0;
   overflow: hidden;
@@ -1320,7 +1322,7 @@ export const DATABASE_STYLES = `
 
 .mn-db-board {
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 12px;
   min-height: 100%;
 }
@@ -1331,6 +1333,7 @@ export const DATABASE_STYLES = `
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-height: 160px;
   padding: 8px;
   border-radius: 10px;
   background: var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.025));
@@ -1765,6 +1768,10 @@ export const DATABASE_STYLES = `
 .mn-main.mn-embedded-peek .mn-page-container {
   padding: 18px 28px 36px;
   max-width: 100%;
+}
+
+.mn-main.mn-embedded-peek .mn-title-input {
+  font-size: 26px;
 }
 `
 

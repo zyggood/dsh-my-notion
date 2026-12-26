@@ -28,6 +28,14 @@ function FolderIcon({ open }: { open: boolean }): JSX.Element {
   )
 }
 
+function TrashIcon({ size = 14 }: { size?: number }): JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2.8 4.2h10.4M6 4.2V3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.2M4.4 4.2l.6 8.2a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.6-8.2" />
+    </svg>
+  )
+}
+
 function PageGlyph({ page }: { page: PageMeta }): JSX.Element {
   if (page.icon) return <span>{page.icon}</span>
   return (
@@ -207,11 +215,12 @@ interface SidebarFooterTreeProps {
   onSelectPage: (pageId: string) => void
   onOpenSearch: () => void
   onOpenPanel: () => void
+  onOpenTrash: () => void
   onPagesTrashed?: (trashedIds: readonly string[]) => void
 }
 
 export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | null {
-  const { wide = true, t, store, onSelectPage, onOpenSearch, onOpenPanel, onPagesTrashed } = props
+  const { wide = true, t, store, onSelectPage, onOpenSearch, onOpenPanel, onOpenTrash, onPagesTrashed } = props
   const [expanded, setExpanded] = useState(false)
   const [snap, setSnap] = useState<FooterTreeState>(() => store.getSnapshot())
   const [expandedSpaces, setExpandedSpaces] = useState<Set<string>>(() => new Set())
@@ -248,7 +257,7 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
     }
   }, [expanded, snap.loaded, snap.loading, snap.error, store])
 
-  const livePages = useMemo(() => snap.pages.filter(p => !p.isTrashed), [snap.pages])
+  const livePages = useMemo(() => snap.pages.filter(p => !p.isTrashed && !p.databaseId), [snap.pages])
 
   const pageById = useMemo(() => {
     const map = new Map<string, PageMeta>()
@@ -481,9 +490,7 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
                 void handleTrash(page.id)
               }}
             >
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M2.8 4.2h10.4M6 4.2V3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.2M4.4 4.2l.6 8.2a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.6-8.2" />
-              </svg>
+              <TrashIcon size={12} />
             </button>
           </span>
         </div>
@@ -627,6 +634,24 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
               })}
             </div>
           )}
+
+          <div className="mn-dsh-footer-divider" />
+          <div
+            className="mn-dsh-footer-row"
+            role="button"
+            tabIndex={0}
+            onClick={onOpenTrash}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onOpenTrash()
+              }
+            }}
+            title={t('footerTree.trashBin')}
+          >
+            <span className="mn-dsh-footer-slot" aria-hidden="true"><TrashIcon size={14} /></span>
+            <span className="mn-dsh-footer-label">{t('footerTree.trashBin')}</span>
+          </div>
         </div>
       )}
 

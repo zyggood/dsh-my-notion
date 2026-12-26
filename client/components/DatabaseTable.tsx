@@ -223,18 +223,21 @@ export function DatabaseTable({
           <div className="mn-db-table-head">
             {columns.map((col) => {
               const width = getColWidth(col)
-              const sortDir = sortMap.get(col.id)
+              const isComputed = col.type === 'formula' || col.type === 'rollup'
+              const sortDir = isComputed ? undefined : sortMap.get(col.id)
               const meta = PROPERTY_TYPE_META[col.type]
               return (
                 <div
                   key={col.id}
                   className="mn-db-th"
-                  style={{ width }}
-                  onClick={() => onSortColumn(col.id)}
-                  title={tx('db.sortColumnHint', `${col.name} (${getPropertyTypeLabel(col.type, t)}) — click to sort`, {
-                    name: col.name,
-                    type: getPropertyTypeLabel(col.type, t),
-                  })}
+                  style={{ width, cursor: isComputed ? 'default' : undefined }}
+                  onClick={isComputed ? undefined : () => onSortColumn(col.id)}
+                  title={isComputed
+                    ? `${col.name} (${getPropertyTypeLabel(col.type, t)})`
+                    : tx('db.sortColumnHint', `${col.name} (${getPropertyTypeLabel(col.type, t)}) — click to sort`, {
+                        name: col.name,
+                        type: getPropertyTypeLabel(col.type, t),
+                      })}
                 >
                   <span style={{ fontSize: 11.5, opacity: 0.72, flexShrink: 0 }}>{meta.icon}</span>
                   <span className="mn-db-th-label">{col.name}</span>

@@ -47,9 +47,9 @@ async function post(routePath, body = {}) {
 }
 
 describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
-  it('registers every required route path (33 total)', () => {
+  it('registers every required route path (34 total)', () => {
     const routes = Object.values(ROUTES)
-    assert.equal(routes.length, 33, `expected 33 routes, got ${routes.length}`)
+    assert.equal(routes.length, 34, `expected 34 routes, got ${routes.length}`)
     for (const route of routes) {
       assert.ok(byPath.has(route), `route not registered: ${route}`)
     }
@@ -115,6 +115,12 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     await post(ROUTES.pagesTrash, { id: p2Id })
     const purged = await post(ROUTES.pagesPurge, { id: p2Id })
     assert.equal(purged.json.ok, true)
+
+    await post(ROUTES.pagesTrash, { id: p1Id })
+    const emptied = await post(ROUTES.pagesTrashEmpty)
+    assert.equal(emptied.json.ok, true)
+    assert.equal(emptied.json.value.purgedCount, 1)
+    assert.equal((await post(ROUTES.pagesTrashList)).json.value.length, 0)
 
     const spDel = await post(ROUTES.spacesDelete, { id: spaceId })
     assert.equal(spDel.json.ok, true)

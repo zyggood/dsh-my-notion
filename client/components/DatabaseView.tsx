@@ -64,7 +64,15 @@ export function DatabaseView({
   ensureDatabaseStyles()
 
   const [schema, setSchema] = useState<DatabaseSchema | null>(null)
-  const [activeViewId, setActiveViewId] = useState<string | null>(initialViewId)
+  const [activeViewState, setActiveViewState] = useState<{ dbId: string; viewId: string | null }>({
+    dbId: databaseId,
+    viewId: initialViewId,
+  })
+  const activeViewId = activeViewState.dbId === databaseId ? activeViewState.viewId : initialViewId
+  const setActiveViewId = useCallback(
+    (viewId: string | null) => setActiveViewState({ dbId: databaseId, viewId }),
+    [databaseId],
+  )
   const [rows, setRows] = useState<DatabaseRow[]>([])
   const [totalCount, setTotalCount] = useState(0)
   const [hasMore, setHasMore] = useState(false)
@@ -89,12 +97,13 @@ export function DatabaseView({
   const abortRef = useRef<AbortController | null>(null)
   const titleSaveTimerRef = useRef<number | null>(null)
   const descSaveTimerRef = useRef<number | null>(null)
+  const propsUpdateSeqRef = useRef(0)
   const rowsRef = useRef<DatabaseRow[]>([])
   rowsRef.current = rows
 
   // Keep activeViewId synced when switching databaseId
   useEffect(() => {
-    setActiveViewId(initialViewId)
+    setActiveViewState({ dbId: databaseId, viewId: initialViewId })
     setSchema(null)
     setRows([])
     setSearchInput('')
@@ -356,6 +365,8 @@ export function DatabaseView({
   const handleSortColumn = useCallback(
     (propertyId: string) => {
       if (!activeView) return
+      const prop = schema?.properties.find(p => p.id === propertyId)
+      if (prop?.type === 'formula' || prop?.type === 'rollup') return
       const existing = activeView.config.sorts ?? []
       const first = existing[0]
       if (!first || first.propertyId !== propertyId) {
@@ -366,7 +377,7 @@ export function DatabaseView({
         void handleUpdateViewConfig({ sorts: [] })
       }
     },
-    [activeView, handleUpdateViewConfig],
+    [activeView, handleUpdateViewConfig, schema?.properties],
   )
 
   const handleResizeColumn = useCallback(
@@ -393,21 +404,36 @@ export function DatabaseView({
   const handleUpdateProperties = useCallback(
     async (nextProperties: PropertyDefinition[]) => {
       if (!schema) return
+      const seq = ++propsUpdateSeqRef.current
       const prevSchema = schema
       const nextSchema = { ...schema, properties: nextProperties }
       setSchema(nextSchema)
       onSchemaChange?.(nextSchema)
       try {
         const updated = await dbApi.update({ databaseId, properties: nextProperties })
+        if (seq !== propsUpdateSeqRef.current) return
         setSchema(updated)
         onSchemaChange?.(updated)
+        const hasComputedOrCountChanged =
+          prevSchema.properties.length !== updated.properties.length ||
+          prevSchema.properties.some(p => p.type === 'formula' || p.type === 'rollup') ||
+          updated.properties.some(p => p.type === 'formula' || p.type === 'rollup')
+        if (hasComputedOrCountChanged) {
+          void fetchData({
+            viewId: activeView?.id ?? activeViewId,
+            offset: 0,
+            append: false,
+            search: debouncedSearch,
+          })
+        }
       } catch (err) {
+        if (seq !== propsUpdateSeqRef.current) return
         setSchema(prevSchema)
         onSchemaChange?.(prevSchema)
         setError(err instanceof Error ? err.message : String(err))
       }
     },
-    [databaseId, onSchemaChange, schema],
+    [activeView?.id, activeViewId, databaseId, debouncedSearch, fetchData, onSchemaChange, schema],
   )
 
   const handleCreateOption = useCallback(
@@ -495,6 +521,14 @@ export function DatabaseView({
         if (updatedRow) {
           setRows(prev => prev.map(r => (r.pageId === row.pageId ? { ...r, ...updatedRow } : r)))
         }
+        if (property.type === 'relation') {
+          void fetchData({
+            viewId: activeView?.id ?? activeViewId,
+            offset: 0,
+            append: false,
+            search: debouncedSearch,
+          })
+        }
       } catch (err) {
         // Rollback on failure
         setRows(prevRows)
@@ -502,7 +536,7 @@ export function DatabaseView({
         setError(err instanceof Error ? err.message : String(err))
       }
     },
-    [groupCounts],
+    [activeView?.id, activeViewId, debouncedSearch, fetchData, groupCounts],
   )
 
   const handleCreateRow = useCallback(
@@ -519,7 +553,8 @@ export function DatabaseView({
 
         // Update optimistic groupCounts if created in a group
         if (initialProps && activeView?.config?.groupByPropertyId) {
-          const gKey = String(initialProps[activeView.config.groupByPropertyId] ?? '__none__')
+          const rawGroup = initialProps[activeView.config.groupByPropertyId]
+          const gKey = rawGroup ? String(rawGroup) : ''
           setGroupCounts(prev => ({ ...prev, [gKey]: (prev[gKey] ?? 0) + 1 }))
         }
 
@@ -622,11 +657,11 @@ export function DatabaseView({
       }
       const without = prevRows.filter(r => r.pageId !== pageId)
       let insertIdx = without.length
-      if (payload.afterPageId) {
-        const idx = without.findIndex(r => r.pageId === payload.afterPageId)
-        if (idx >= 0) insertIdx = idx
-      } else if (payload.beforePageId) {
+      if (payload.beforePageId) {
         const idx = without.findIndex(r => r.pageId === payload.beforePageId)
+        if (idx >= 0) insertIdx = idx
+      } else if (payload.afterPageId) {
+        const idx = without.findIndex(r => r.pageId === payload.afterPageId)
         if (idx >= 0) insertIdx = idx + 1
       }
       const nextRows = [...without]
@@ -634,8 +669,8 @@ export function DatabaseView({
       setRows(nextRows)
 
       if (grpPropId && oldGroupVal !== newGroupVal) {
-        const oldKey = oldGroupVal ? String(oldGroupVal) : '__none__'
-        const newKey = newGroupVal ? String(newGroupVal) : '__none__'
+        const oldKey = oldGroupVal ? String(oldGroupVal) : ''
+        const newKey = newGroupVal ? String(newGroupVal) : ''
         setGroupCounts(prev => ({
           ...prev,
           [oldKey]: Math.max(0, (prev[oldKey] ?? 1) - 1),
@@ -644,7 +679,7 @@ export function DatabaseView({
       }
 
       try {
-        await dbApi.reorderRow({
+        const updatedRow = await dbApi.reorderRow({
           databaseId,
           pageId,
           beforePageId: payload.beforePageId ?? null,
@@ -652,6 +687,9 @@ export function DatabaseView({
           groupPropertyId: payload.groupPropertyId ?? null,
           groupValue: payload.groupValue,
         })
+        if (updatedRow) {
+          setRows(prev => prev.map(r => (r.pageId === pageId ? { ...r, ...updatedRow } : r)))
+        }
       } catch (err) {
         setRows(prevRows)
         setGroupCounts(prevCounts)

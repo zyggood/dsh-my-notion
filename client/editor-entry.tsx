@@ -21,7 +21,7 @@ import { QuickSwitcher } from './components/QuickSwitcher'
 import { SidePeekDrawer } from './components/SidePeekDrawer'
 import { Sidebar } from './components/Sidebar'
 import { SpaceModal } from './components/SpaceModal'
-import { TrashModal } from './components/TrashModal'
+import { TrashView } from './components/TrashView'
 import { dbApi } from './db-api'
 import { ensureDatabaseStyles } from './db-styles'
 import type {
@@ -166,7 +166,6 @@ interface WorkspaceTopbarLeadingProps {
   onSelectSpace: (space: SpaceItem) => void
   onBindWorkspace: (ws: WorkspaceEntry) => void
   onCreateSpace: () => void
-  onOpenTrash: () => void
   onOpenPortability: () => void
 }
 
@@ -174,7 +173,7 @@ function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element
   const {
     t, drawerPinned, drawerOpen, onToggleDrawer,
     spaces, activeSpace, unboundWorkspaces, showCrumbSep = false,
-    onSelectSpace, onBindWorkspace, onCreateSpace, onOpenTrash, onOpenPortability,
+    onSelectSpace, onBindWorkspace, onCreateSpace, onOpenPortability,
   } = props
 
   const [menuOpen, setMenuOpen] = useState(false)
@@ -317,18 +316,6 @@ function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element
           >
             <span className="mn-menu-icon">+</span>
             <span className="mn-menu-item-label">{t('sidebar.newSpace')}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="mn-menu-item"
-            onClick={() => {
-              setMenuOpen(false)
-              onOpenTrash()
-            }}
-          >
-            <span className="mn-menu-icon">🗑️</span>
-            <span className="mn-menu-item-label">{t('sidebar.trash')}</span>
           </button>
           <div className="mn-menu-sep" />
           <button
@@ -516,6 +503,8 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     onClearPendingPage,
     pendingWorkspaceIntent,
     onClearPendingWorkspaceIntent,
+    pendingOpenTrash,
+    onClearPendingOpenTrash,
     onTreeSync,
     subscribeExternalTrash,
   } = props
@@ -582,6 +571,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   }, [])
 
   const openPage = useCallback(async (pageId: string) => {
+    setTrashOpen(false)
     setSelectedPageId(pageId)
     try {
       const bundle = await notionApi.getPage(pageId)
@@ -643,7 +633,35 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
         try {
           const dbRes = await dbApi.get({ databaseId: dbId, limit: 1 })
           setPeekDatabase(dbRes.database)
-          setPeekRelationTargets(dbRes.relationTargets ?? {})
+
+          const mergedTargets: Record<string, RelationTargetItem[]> = { ...(dbRes.relationTargets ?? {}) }
+          const relProps = dbRes.database.properties.filter(p => p.type === 'relation' && p.relationDatabaseId)
+          const uniqueTargetDbIds = [...new Set(relProps.map(p => p.relationDatabaseId!))]
+          if (uniqueTargetDbIds.length > 0) {
+            const targetResponses = await Promise.allSettled(
+              uniqueTargetDbIds.map(tid => dbApi.get({ databaseId: tid, limit: 200 })),
+            )
+            const itemsByDbId = new Map<string, RelationTargetItem[]>()
+            for (let i = 0; i < uniqueTargetDbIds.length; i++) {
+              const res = targetResponses[i]
+              if (res.status === 'fulfilled') {
+                itemsByDbId.set(
+                  uniqueTargetDbIds[i],
+                  res.value.rows.map(r => ({
+                    pageId: r.pageId,
+                    title: r.title || t('page.untitled'),
+                    icon: r.icon,
+                    databaseId: r.databaseId,
+                  })),
+                )
+              }
+            }
+            for (const rp of relProps) {
+              const fetched = itemsByDbId.get(rp.relationDatabaseId!)
+              if (fetched) mergedTargets[rp.id] = fetched
+            }
+          }
+          setPeekRelationTargets(mergedTargets)
         } catch {
           setPeekDatabase(null)
           setPeekRelationTargets({})
@@ -887,11 +905,19 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     void refreshTrash()
   }, [refreshTrash])
 
+  useEffect(() => {
+    if (pendingOpenTrash && !loading) {
+      handleOpenTrash()
+      onClearPendingOpenTrash?.()
+    }
+  }, [pendingOpenTrash, loading, handleOpenTrash, onClearPendingOpenTrash])
+
   const handleCreatePage = useCallback(async (spaceId: string, parentId: string | null) => {
     try {
       const bundle = await notionApi.createPage({ spaceId, parentId, title: '' })
       setPages(prev => [...prev, bundle.page])
       setActiveSpaceId(spaceId)
+      setTrashOpen(false)
       setSelectedPageId(bundle.page.id)
       setCurrentBundle(bundle)
       if (!drawerPinned) setDrawerOpen(false)
@@ -939,6 +965,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
         })
         mergeSpace(res.space)
         setActiveSpaceId(res.space.id)
+        setTrashOpen(false)
         if (!drawerPinned) setDrawerOpen(false)
 
         if (intent.action === 'create-page') {
@@ -973,6 +1000,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   ])
 
   const handleSelectSpace = useCallback((space: SpaceItem) => {
+    setTrashOpen(false)
     setActiveSpaceId(space.id)
     const latest = findLatestPageInSpace(pages, space.id)
     if (latest) {
@@ -1076,12 +1104,14 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   }
 
   const handlePageSaved = useCallback((savedPage: PageBundle['page'], backlinks: BacklinkItem[]) => {
-    setPages((prev) => {
-      const exists = prev.some(p => p.id === savedPage.id)
-      return exists
-        ? prev.map(p => (p.id === savedPage.id ? { ...p, ...savedPage } : p))
-        : [...prev, { ...savedPage }]
-    })
+    if (!savedPage.databaseId) {
+      setPages((prev) => {
+        const exists = prev.some(p => p.id === savedPage.id)
+        return exists
+          ? prev.map(p => (p.id === savedPage.id ? { ...p, ...savedPage } : p))
+          : [...prev, { ...savedPage }]
+      })
+    }
     setCurrentBundle((prev) => {
       if (!prev || prev.page.id !== savedPage.id) return prev
       return { ...prev, page: savedPage, backlinks }
@@ -1188,7 +1218,6 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       onSelectSpace={handleSelectSpace}
       onBindWorkspace={ws => void handleBindAndOpenWorkspace(ws)}
       onCreateSpace={() => setSpaceModal({ mode: 'create' })}
-      onOpenTrash={handleOpenTrash}
       onOpenPortability={() => setPortabilityOpen(true)}
     />
   )
@@ -1282,7 +1311,58 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
         </>
       )}
 
-      {currentBundle ? (
+      {trashOpen ? (
+        <TrashView
+          t={t}
+          items={trashItems}
+          spaces={spaces}
+          loading={trashLoading}
+          canGoBack={Boolean(currentBundle)}
+          topbarLeading={renderTopbarLeading(true)}
+          topbarActions={topbarActions}
+          onBack={() => setTrashOpen(false)}
+          onRestore={async (id) => {
+            try {
+              await notionApi.restorePage(id)
+              const boot = await notionApi.bootstrap()
+              setPages(boot.pages)
+              void refreshDatabases()
+              await refreshTrash()
+              showToast(t('trash.restored'))
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : t('common.error'))
+            }
+          }}
+          onPurge={async (id) => {
+            try {
+              await notionApi.purgePage(id)
+              void refreshDatabases()
+              await refreshTrash()
+              showToast(t('trash.purged'))
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : t('common.error'))
+            }
+          }}
+          onEmptyTrash={async () => {
+            try {
+              try {
+                await notionApi.emptyTrash()
+              } catch {
+                // Fallback when running DSH Host hasn't been restarted to register `/pages/trash-empty` yet.
+                const current = await notionApi.listTrash().catch(() => trashItems)
+                for (const item of current) {
+                  await notionApi.purgePage(item.id)
+                }
+              }
+              void refreshDatabases()
+              await refreshTrash()
+              showToast(t('trash.emptied'))
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : t('common.error'))
+            }
+          }}
+        />
+      ) : currentBundle ? (
         currentBundle.page.kind === 'database' && currentBundle.page.ownedDatabaseId ? (
           <div className="mn-main">
             <header className="mn-topbar">
@@ -1468,27 +1548,6 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
             )
           )}
           t={t}
-        />
-      )}
-
-      {trashOpen && (
-        <TrashModal
-          t={t}
-          items={trashItems}
-          loading={trashLoading}
-          onClose={() => setTrashOpen(false)}
-          onRestore={async (id) => {
-            await notionApi.restorePage(id)
-            const boot = await notionApi.bootstrap()
-            setPages(boot.pages)
-            void refreshDatabases()
-            void refreshTrash()
-          }}
-          onPurge={async (id) => {
-            await notionApi.purgePage(id)
-            void refreshDatabases()
-            void refreshTrash()
-          }}
         />
       )}
 

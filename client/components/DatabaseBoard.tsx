@@ -212,10 +212,10 @@ export function DatabaseBoard({
 
     const colRows = (groupedRows.get(col.key) ?? []).filter(r => r.pageId !== draggedPageId)
     const idx = colRows.findIndex(r => r.pageId === targetRow.pageId)
-    const beforePageId = position === 'before'
+    const afterPageId = position === 'before'
       ? (idx > 0 ? colRows[idx - 1].pageId : null)
       : targetRow.pageId
-    const afterPageId = position === 'before'
+    const beforePageId = position === 'before'
       ? targetRow.pageId
       : (idx >= 0 && idx < colRows.length - 1 ? colRows[idx + 1].pageId : null)
 
@@ -237,8 +237,8 @@ export function DatabaseBoard({
     const lastRow = colRows[colRows.length - 1] ?? null
 
     onMoveCard(draggedPageId, {
-      beforePageId: lastRow ? lastRow.pageId : null,
-      afterPageId: null,
+      beforePageId: null,
+      afterPageId: lastRow ? lastRow.pageId : null,
       groupPropertyId: groupProperty.id,
       groupValue: col.value,
     })
@@ -259,7 +259,9 @@ export function DatabaseBoard({
                 className={`mn-db-board-col${isOver ? ' drag-over' : ''}`}
                 onDragOver={(e) => {
                   e.preventDefault()
+                  e.dataTransfer.dropEffect = 'move'
                   setDragOverColKey(col.key)
+                  setDropIndicator(null)
                 }}
                 onDragLeave={(e) => {
                   if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -310,6 +312,7 @@ export function DatabaseBoard({
                         onDragOver={(e) => {
                           e.preventDefault()
                           e.stopPropagation()
+                          e.dataTransfer.dropEffect = 'move'
                           setDragOverColKey(col.key)
                           const rect = e.currentTarget.getBoundingClientRect()
                           const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'

@@ -176,6 +176,10 @@ export const notionApi = {
     return postJson<PageMeta[]>('/api/dsh-my-notion/pages/trash-list', {})
   },
 
+  emptyTrash() {
+    return postJson<{ purgedCount: number }>('/api/dsh-my-notion/pages/trash-empty', {})
+  },
+
   exportMarkdown(id: string) {
     return postJson<{ id: string; title: string; markdown: string }>('/api/dsh-my-notion/pages/markdown', { id })
   },

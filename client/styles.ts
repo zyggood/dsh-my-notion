@@ -470,16 +470,17 @@ export const EDITOR_STYLES = `
 }
 
 .mn-page-container {
-  max-width: 780px;
+  width: 100%;
+  max-width: calc(var(--dsh-chat-user-width, clamp(680px, 64%, 880px)) + 64px);
   margin: 0 auto;
-  padding: 28px 64px 96px;
+  padding: 28px 32px 96px;
   position: relative;
   transition: max-width 150ms ease;
 }
 
 .mn-page-container.full-width {
   max-width: 100%;
-  padding: 28px 72px 96px;
+  padding: 28px 32px 96px;
 }
 
 .mn-header-controls {
@@ -2246,6 +2247,187 @@ export const EDITOR_STYLES = `
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* ---- Full-page Trash View ----------------------------------------------- */
+
+.mn-trash-page {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 36px 56px 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.mn-trash-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.mn-trash-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mn-trash-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--dsw-alias-label-primary, #1f2329);
+}
+
+.mn-trash-subtitle {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--dsw-alias-label-secondary, #646a73);
+}
+
+.mn-trash-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.mn-trash-toolbar {
+  display: flex;
+  align-items: center;
+}
+
+.mn-trash-search {
+  width: 100%;
+  max-width: 360px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.14));
+  background: var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.03));
+  color: var(--dsw-alias-label-primary, #1f2329);
+  font-size: 13px;
+  outline: none;
+}
+
+.mn-trash-search:focus {
+  border-color: var(--dsw-alias-state-business-primary, #4f46e5);
+}
+
+.mn-trash-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mn-trash-empty {
+  padding: 40px 16px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--dsw-alias-label-tertiary, #8f959e);
+  border: 1px dashed var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.12));
+  border-radius: 10px;
+}
+
+.mn-trash-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.09));
+  background: var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.015));
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.mn-trash-item:hover {
+  border-color: var(--dsw-alias-line-l2, rgba(0, 0, 0, 0.16));
+  background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.035));
+}
+
+.mn-trash-item-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mn-trash-item-icon {
+  font-size: 18px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.mn-trash-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mn-trash-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mn-trash-item-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary, #1f2329);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mn-trash-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary, #8f959e);
+  flex-wrap: wrap;
+}
+
+.mn-trash-pill {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.06));
+  color: var(--dsw-alias-label-secondary, #646a73);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mn-trash-btn-outline-danger {
+  color: #dc2626;
+}
+
+.mn-trash-btn-outline-danger:hover {
+  border-color: rgba(220, 38, 38, 0.45);
+  background: rgba(220, 38, 38, 0.06);
+}
+
+.mn-trash-btn-danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+.mn-trash-btn-danger:hover {
+  opacity: 0.92;
+  background: #b91c1c;
 }
 
 .mn-portal-menu .mn-menu-item.active {

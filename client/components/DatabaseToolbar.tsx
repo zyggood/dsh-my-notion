@@ -2,9 +2,10 @@
  * Multi-view database toolbar: View tabs, + Add view, Filter rule builder,
  * Multi-sort builder, Properties & Schema editor, View options, search, and + New.
  */
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { VALID_ROLLUP_FUNCTIONS } from '../../lib/rollup.js'
+import { dbApi } from '../db-api'
 import type {
   CardCoverSource,
   DatabaseListItem,
@@ -128,8 +129,101 @@ export function DatabaseToolbar({
   const [newPropType, setNewPropType] = useState<PropertyType>('text')
   const [newOptLabel, setNewOptLabel] = useState('')
 
+  // Cached target DB schemas for rollup target property dropdown
+  const [targetSchemaCache, setTargetSchemaCache] = useState<Record<string, PropertyDefinition[]>>({})
+  const [loadingTargetDbId, setLoadingTargetDbId] = useState<string | null>(null)
+
+  // Local drafts & debounce timers for property name, formula, and option labels
+  const [propNameDrafts, setPropNameDrafts] = useState<Record<string, string>>({})
+  const [formulaDrafts, setFormulaDrafts] = useState<Record<string, string>>({})
+  const [optionLabelDrafts, setOptionLabelDrafts] = useState<Record<string, string>>({})
+
   const sortedViews = [...schema.views].sort((a, b) => a.sortOrder - b.sortOrder)
   const sortedProps = [...schema.properties].sort((a, b) => a.sortOrder - b.sortOrder)
+  const queryableProps = sortedProps.filter(p => p.type !== 'formula' && p.type !== 'rollup')
+
+  const latestPropsRef = useRef<PropertyDefinition[]>(sortedProps)
+  latestPropsRef.current = sortedProps
+  const debounceTimersRef = useRef<Map<string, number>>(new Map())
+  const pendingFnsRef = useRef<Map<string, () => void>>(new Map())
+
+  const scheduleDebounced = (key: string, fn: () => void, delayMs = 380) => {
+    const existing = debounceTimersRef.current.get(key)
+    if (existing !== undefined) window.clearTimeout(existing)
+    pendingFnsRef.current.set(key, fn)
+    const timer = window.setTimeout(() => {
+      debounceTimersRef.current.delete(key)
+      const pending = pendingFnsRef.current.get(key)
+      pendingFnsRef.current.delete(key)
+      pending?.()
+    }, delayMs)
+    debounceTimersRef.current.set(key, timer)
+  }
+
+  const flushDebounced = (key: string) => {
+    const timer = debounceTimersRef.current.get(key)
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      debounceTimersRef.current.delete(key)
+    }
+    const pending = pendingFnsRef.current.get(key)
+    if (pending) {
+      pendingFnsRef.current.delete(key)
+      pending()
+    }
+  }
+
+  const flushAllDebounced = () => {
+    for (const timer of debounceTimersRef.current.values()) {
+      window.clearTimeout(timer)
+    }
+    debounceTimersRef.current.clear()
+    const fns = [...pendingFnsRef.current.values()]
+    pendingFnsRef.current.clear()
+    for (const fn of fns) fn()
+  }
+
+  useEffect(() => () => {
+    for (const timer of debounceTimersRef.current.values()) {
+      window.clearTimeout(timer)
+    }
+    debounceTimersRef.current.clear()
+    pendingFnsRef.current.clear()
+  }, [])
+
+  const expandedProp = editingPropId ? sortedProps.find(p => p.id === editingPropId) ?? null : null
+  const expandedRollupTargetDbId =
+    expandedProp?.type === 'rollup' && expandedProp.relationPropertyId
+      ? (sortedProps.find(p => p.id === expandedProp.relationPropertyId)?.relationDatabaseId ?? null)
+      : null
+
+  useEffect(() => {
+    if (openMenu !== 'props' || !expandedRollupTargetDbId) return
+    if (expandedRollupTargetDbId in targetSchemaCache) return
+
+    const controller = new AbortController()
+    setLoadingTargetDbId(expandedRollupTargetDbId)
+    void dbApi
+      .get({ databaseId: expandedRollupTargetDbId, limit: 1 }, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        const ordered = [...res.database.properties].sort((a, b) => a.sortOrder - b.sortOrder)
+        setTargetSchemaCache(prev => ({ ...prev, [expandedRollupTargetDbId]: ordered }))
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setTargetSchemaCache(prev => ({ ...prev, [expandedRollupTargetDbId]: [] }))
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoadingTargetDbId(prev => (prev === expandedRollupTargetDbId ? null : prev))
+        }
+      })
+
+    return () => {
+      controller.abort()
+    }
+  }, [openMenu, expandedRollupTargetDbId, targetSchemaCache])
 
   const config: DatabaseViewConfig = activeView?.config ?? {
     filters: [],
@@ -153,7 +247,7 @@ export function DatabaseToolbar({
 
   // ---- Filter helpers -----------------------------------------------------
   const addFilterRule = () => {
-    const firstProp = sortedProps.find(p => p.type !== 'title') ?? sortedProps[0]
+    const firstProp = queryableProps.find(p => p.type !== 'title') ?? queryableProps[0]
     if (!firstProp) return
     const ops = getDefaultOperators(firstProp.type)
     const rule: FilterRule = {
@@ -176,7 +270,7 @@ export function DatabaseToolbar({
 
   // ---- Sort helpers -------------------------------------------------------
   const addSortRule = () => {
-    const candidate = sortedProps.find(p => !sorts.some(s => s.propertyId === p.id)) ?? sortedProps[0]
+    const candidate = queryableProps.find(p => !sorts.some(s => s.propertyId === p.id)) ?? queryableProps[0]
     if (!candidate) return
     const next: SortRule[] = [...sorts, { propertyId: candidate.id, direction: 'asc' }]
     onUpdateViewConfig({ sorts: next })
@@ -230,7 +324,8 @@ export function DatabaseToolbar({
   }
 
   const updateProperty = (propId: string, patch: Partial<PropertyDefinition>) => {
-    const next = sortedProps.map(p => (p.id === propId ? { ...p, ...patch } : p))
+    const next = latestPropsRef.current.map(p => (p.id === propId ? { ...p, ...patch } : p))
+    latestPropsRef.current = next
     onUpdateProperties(next)
   }
 
@@ -304,12 +399,16 @@ export function DatabaseToolbar({
     setNewOptLabel('')
   }
 
-  const updateOption = (prop: PropertyDefinition, optId: string, patch: Partial<PropertyOption>) => {
-    const nextOpts = (prop.options ?? []).map(o => (o.id === optId ? { ...o, ...patch } : o))
-    updateProperty(prop.id, { options: nextOpts })
+  const updateOption = (propId: string, optId: string, patch: Partial<PropertyOption>) => {
+    const current = latestPropsRef.current.find(p => p.id === propId)
+    if (!current) return
+    const nextOpts = (current.options ?? []).map(o => (o.id === optId ? { ...o, ...patch } : o))
+    updateProperty(propId, { options: nextOpts })
   }
 
-  const deleteOption = (prop: PropertyDefinition, optId: string) => {
+  const deleteOption = (propId: string, optId: string) => {
+    const prop = latestPropsRef.current.find(p => p.id === propId)
+    if (!prop) return
     const nextOpts = (prop.options ?? []).filter(o => o.id !== optId)
     const patch: Partial<PropertyDefinition> = { options: nextOpts }
     if (prop.statusGroups) {
@@ -318,7 +417,7 @@ export function DatabaseToolbar({
         optionIds: g.optionIds.filter(id => id !== optId),
       }))
     }
-    updateProperty(prop.id, patch)
+    updateProperty(propId, patch)
   }
 
   const commitRename = () => {
@@ -593,7 +692,12 @@ export function DatabaseToolbar({
                       })
                     }}
                   >
-                    {sortedProps.map(p => (
+                    {queryableProps.some(p => p.id === prop.id) ? null : (
+                      <option key={prop.id} value={prop.id}>
+                        {prop.name}
+                      </option>
+                    )}
+                    {queryableProps.map(p => (
                       <option key={p.id} value={p.id}>
                         {p.name}
                       </option>
@@ -706,7 +810,15 @@ export function DatabaseToolbar({
                   value={sort.propertyId}
                   onChange={(e) => updateSortRule(idx, { propertyId: e.target.value })}
                 >
-                  {sortedProps.map(p => (
+                  {queryableProps.some(p => p.id === sort.propertyId) ? null : (() => {
+                    const fallback = sortedProps.find(p => p.id === sort.propertyId)
+                    return fallback ? (
+                      <option key={fallback.id} value={fallback.id}>
+                        {fallback.name}
+                      </option>
+                    ) : null
+                  })()}
+                  {queryableProps.map(p => (
                     <option key={p.id} value={p.id}>
                       {p.name}
                     </option>
@@ -766,6 +878,10 @@ export function DatabaseToolbar({
           minWidth={310}
           maxWidth={370}
           onClose={() => {
+            flushAllDebounced()
+            setPropNameDrafts({})
+            setFormulaDrafts({})
+            setOptionLabelDrafts({})
             setOpenMenu(null)
             setColorPickerOptId(null)
           }}
@@ -863,8 +979,28 @@ export function DatabaseToolbar({
                               type="text"
                               className="mn-db-input"
                               style={{ flex: 1 }}
-                              value={prop.name}
-                              onChange={(e) => updateProperty(prop.id, { name: e.target.value })}
+                              value={propNameDrafts[prop.id] ?? prop.name}
+                              onChange={(e) => {
+                                const next = e.target.value
+                                setPropNameDrafts(prev => ({ ...prev, [prop.id]: next }))
+                                scheduleDebounced(`name:${prop.id}`, () => updateProperty(prop.id, { name: next }), 380)
+                              }}
+                              onBlur={() => {
+                                flushDebounced(`name:${prop.id}`)
+                                setPropNameDrafts(prev => {
+                                  if (!(prop.id in prev)) return prev
+                                  const next = { ...prev }
+                                  delete next[prop.id]
+                                  return next
+                                })
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                  e.preventDefault()
+                                  flushDebounced(`name:${prop.id}`)
+                                  e.currentTarget.blur()
+                                }
+                              }}
                             />
                             <span className="mn-db-prop-type-badge">{getPropertyTypeLabel(prop.type, t)}</span>
                           </div>
@@ -910,8 +1046,25 @@ export function DatabaseToolbar({
                                 rows={2}
                                 style={{ width: '100%', minHeight: 48, resize: 'vertical', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12 }}
                                 placeholder={tx('db.formula.placeholder', 'prop("Price") * prop("Qty")')}
-                                value={prop.formulaExpression ?? ''}
-                                onChange={(e) => updateProperty(prop.id, { formulaExpression: e.target.value })}
+                                value={formulaDrafts[prop.id] ?? (prop.formulaExpression ?? '')}
+                                onChange={(e) => {
+                                  const next = e.target.value
+                                  setFormulaDrafts(prev => ({ ...prev, [prop.id]: next }))
+                                  scheduleDebounced(
+                                    `formula:${prop.id}`,
+                                    () => updateProperty(prop.id, { formulaExpression: next }),
+                                    450,
+                                  )
+                                }}
+                                onBlur={() => {
+                                  flushDebounced(`formula:${prop.id}`)
+                                  setFormulaDrafts(prev => {
+                                    if (!(prop.id in prev)) return prev
+                                    const next = { ...prev }
+                                    delete next[prop.id]
+                                    return next
+                                  })
+                                }}
                               />
                               <div style={{ marginTop: 3, fontSize: 11.5, opacity: 0.6 }}>
                                 {tx('db.formula.hint', 'Reference properties with prop("Property name").')}
@@ -919,123 +1072,177 @@ export function DatabaseToolbar({
                             </div>
                           )}
 
-                          {prop.type === 'rollup' && (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                              <div>
-                                <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
-                                  {tx('db.rollup.relationProperty', 'Relation property')}
+                          {prop.type === 'rollup' && (() => {
+                            const relProp = relationProps.find(p => p.id === prop.relationPropertyId)
+                            const targetDbId = relProp?.relationDatabaseId ?? null
+                            const targetProps = (targetDbId ? targetSchemaCache[targetDbId] : undefined)
+                              ?.filter(tp => tp.type !== 'formula' && tp.type !== 'rollup') ?? []
+                            const hasCurrentTarget = Boolean(
+                              prop.targetPropertyId && targetProps.some(tp => tp.id === prop.targetPropertyId),
+                            )
+                            return (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <div>
+                                  <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                                    {tx('db.rollup.relationProperty', 'Relation property')}
+                                  </div>
+                                  <select
+                                    className="mn-db-select"
+                                    style={{ width: '100%' }}
+                                    value={prop.relationPropertyId ?? ''}
+                                    onChange={(e) =>
+                                      updateProperty(prop.id, {
+                                        relationPropertyId: e.target.value || null,
+                                        targetPropertyId: null,
+                                      })
+                                    }
+                                  >
+                                    <option value="">{tx('db.rollup.selectRelation', 'Select a relation property…')}</option>
+                                    {relationProps.map(p => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.name}
+                                      </option>
+                                    ))}
+                                  </select>
                                 </div>
-                                <select
-                                  className="mn-db-select"
-                                  style={{ width: '100%' }}
-                                  value={prop.relationPropertyId ?? ''}
-                                  onChange={(e) =>
-                                    updateProperty(prop.id, { relationPropertyId: e.target.value || null })
-                                  }
-                                >
-                                  <option value="">{tx('db.rollup.selectRelation', 'Select a relation property…')}</option>
-                                  {relationProps.map(p => (
-                                    <option key={p.id} value={p.id}>
-                                      {p.name}
+                                <div>
+                                  <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                                    {tx('db.rollup.targetProperty', 'Target property')}
+                                  </div>
+                                  <select
+                                    className="mn-db-select"
+                                    style={{ width: '100%' }}
+                                    disabled={!targetDbId}
+                                    value={prop.targetPropertyId ?? ''}
+                                    onChange={(e) =>
+                                      updateProperty(prop.id, { targetPropertyId: e.target.value || null })
+                                    }
+                                  >
+                                    <option value="">
+                                      {!targetDbId
+                                        ? tx('db.rollup.selectRelation', 'Select a relation property…')
+                                        : loadingTargetDbId === targetDbId
+                                          ? tx('common.loading', 'Loading…')
+                                          : tx('db.rollup.targetPlaceholder', 'Select a target property…')}
                                     </option>
-                                  ))}
-                                </select>
-                              </div>
-                              <div>
-                                <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
-                                  {tx('db.rollup.targetProperty', 'Target property')}
+                                    {prop.targetPropertyId && !hasCurrentTarget && (
+                                      <option value={prop.targetPropertyId}>{prop.targetPropertyId}</option>
+                                    )}
+                                    {targetProps.map(tp => (
+                                      <option key={tp.id} value={tp.id}>
+                                        {PROPERTY_TYPE_META[tp.type].icon} {tp.name}
+                                      </option>
+                                    ))}
+                                  </select>
                                 </div>
-                                <input
-                                  type="text"
-                                  className="mn-db-input"
-                                  style={{ width: '100%' }}
-                                  placeholder={tx('db.rollup.targetPlaceholder', 'Target property id or title')}
-                                  value={prop.targetPropertyId ?? ''}
-                                  onChange={(e) =>
-                                    updateProperty(prop.id, { targetPropertyId: e.target.value.trim() ? e.target.value : null })
-                                  }
-                                />
-                              </div>
-                              <div>
-                                <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
-                                  {tx('db.rollup.function', 'Rollup function')}
+                                <div>
+                                  <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                                    {tx('db.rollup.function', 'Rollup function')}
+                                  </div>
+                                  <select
+                                    className="mn-db-select"
+                                    style={{ width: '100%' }}
+                                    value={prop.rollupFunction ?? 'count_all'}
+                                    onChange={(e) =>
+                                      updateProperty(prop.id, {
+                                        rollupFunction: e.target.value as RollupFunction,
+                                      })
+                                    }
+                                  >
+                                    {VALID_ROLLUP_FUNCTIONS.map(fn => (
+                                      <option key={fn} value={fn}>
+                                        {tx(`db.rollup.fn.${fn}`, ROLLUP_FUNCTION_LABELS[fn] ?? fn)}
+                                      </option>
+                                    ))}
+                                  </select>
                                 </div>
-                                <select
-                                  className="mn-db-select"
-                                  style={{ width: '100%' }}
-                                  value={prop.rollupFunction ?? 'count_all'}
-                                  onChange={(e) =>
-                                    updateProperty(prop.id, {
-                                      rollupFunction: e.target.value as RollupFunction,
-                                    })
-                                  }
-                                >
-                                  {VALID_ROLLUP_FUNCTIONS.map(fn => (
-                                    <option key={fn} value={fn}>
-                                      {tx(`db.rollup.fn.${fn}`, ROLLUP_FUNCTION_LABELS[fn] ?? fn)}
-                                    </option>
-                                  ))}
-                                </select>
+                                {relationProps.length === 0 && (
+                                  <div style={{ fontSize: 11.5, opacity: 0.65 }}>
+                                    {tx('db.rollup.noRelationProperty', 'Add a relation property first.')}
+                                  </div>
+                                )}
                               </div>
-                              {relationProps.length === 0 && (
-                                <div style={{ fontSize: 11.5, opacity: 0.65 }}>
-                                  {tx('db.rollup.noRelationProperty', 'Add a relation property first.')}
-                                </div>
-                              )}
-                            </div>
-                          )}
+                            )
+                          })()}
 
                           {(prop.type === 'select' || prop.type === 'multi_select' || prop.type === 'status') && (
                             <div>
                               <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>{tx('db.toolbar.options', 'Options')}</div>
-                              {(prop.options ?? []).map((opt) => (
-                                <div key={opt.id}>
-                                  <div className="mn-db-option-edit-row">
-                                    <button
-                                      type="button"
-                                      className="mn-db-option-dot-btn"
-                                      title={tx('db.toolbar.changeColor', 'Change color')}
-                                      onClick={() =>
-                                        setColorPickerOptId(colorPickerOptId === opt.id ? null : opt.id)
-                                      }
-                                    >
-                                      <span className="mn-db-option-dot" data-db-color={opt.color} />
-                                    </button>
-                                    <input
-                                      type="text"
-                                      className="mn-db-input"
-                                      style={{ flex: 1, height: 24 }}
-                                      value={opt.label}
-                                      onChange={(e) => updateOption(prop, opt.id, { label: e.target.value })}
-                                    />
-                                    <button
-                                      type="button"
-                                      className="mn-db-btn sm icon"
-                                      onClick={() => deleteOption(prop, opt.id)}
-                                      title={tx('db.toolbar.deleteOption', 'Delete option')}
-                                    >
-                                      ✕
-                                    </button>
-                                  </div>
-                                  {colorPickerOptId === opt.id && (
-                                    <div className="mn-db-swatch-grid">
-                                      {OPTION_COLOR_LIST.map(c => (
-                                        <button
-                                          key={c}
-                                          type="button"
-                                          className={`mn-db-swatch${opt.color === c ? ' selected' : ''}`}
-                                          data-db-color={c}
-                                          title={c}
-                                          onClick={() => {
-                                            updateOption(prop, opt.id, { color: c })
-                                            setColorPickerOptId(null)
-                                          }}
-                                        />
-                                      ))}
+                              {(prop.options ?? []).map((opt) => {
+                                const optKey = `${prop.id}:${opt.id}`
+                                return (
+                                  <div key={opt.id}>
+                                    <div className="mn-db-option-edit-row">
+                                      <button
+                                        type="button"
+                                        className="mn-db-option-dot-btn"
+                                        title={tx('db.toolbar.changeColor', 'Change color')}
+                                        onClick={() =>
+                                          setColorPickerOptId(colorPickerOptId === opt.id ? null : opt.id)
+                                        }
+                                      >
+                                        <span className="mn-db-option-dot" data-db-color={opt.color} />
+                                      </button>
+                                      <input
+                                        type="text"
+                                        className="mn-db-input"
+                                        style={{ flex: 1, height: 24 }}
+                                        value={optionLabelDrafts[optKey] ?? opt.label}
+                                        onChange={(e) => {
+                                          const next = e.target.value
+                                          setOptionLabelDrafts(prev => ({ ...prev, [optKey]: next }))
+                                          scheduleDebounced(
+                                            `opt:${optKey}`,
+                                            () => updateOption(prop.id, opt.id, { label: next }),
+                                            380,
+                                          )
+                                        }}
+                                        onBlur={() => {
+                                          flushDebounced(`opt:${optKey}`)
+                                          setOptionLabelDrafts(prev => {
+                                            if (!(optKey in prev)) return prev
+                                            const next = { ...prev }
+                                            delete next[optKey]
+                                            return next
+                                          })
+                                        }}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                            e.preventDefault()
+                                            flushDebounced(`opt:${optKey}`)
+                                            e.currentTarget.blur()
+                                          }
+                                        }}
+                                      />
+                                      <button
+                                        type="button"
+                                        className="mn-db-btn sm icon"
+                                        onClick={() => deleteOption(prop.id, opt.id)}
+                                        title={tx('db.toolbar.deleteOption', 'Delete option')}
+                                      >
+                                        ✕
+                                      </button>
                                     </div>
-                                  )}
-                                </div>
-                              ))}
+                                    {colorPickerOptId === opt.id && (
+                                      <div className="mn-db-swatch-grid">
+                                        {OPTION_COLOR_LIST.map(c => (
+                                          <button
+                                            key={c}
+                                            type="button"
+                                            className={`mn-db-swatch${opt.color === c ? ' selected' : ''}`}
+                                            data-db-color={c}
+                                            title={c}
+                                            onClick={() => {
+                                              updateOption(prop.id, opt.id, { color: c })
+                                              setColorPickerOptId(null)
+                                            }}
+                                          />
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                )
+                              })}
                               <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
                                 <input
                                   type="text"

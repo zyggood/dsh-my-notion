@@ -1207,4 +1207,110 @@ describe('Phase 2.5 integration with createNotionStore', () => {
       db.close()
     }
   })
+
+  it('inherits target numberFormat for numeric rollups dynamically without persisting stale format', () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'dsh-my-notion-rollup-fmt-'))
+    const store = createNotionStore(tmpDir)
+    try {
+      const spaceId = store.listSpaces()[0].id
+      const targetDb = store.createDatabase({ spaceId, title: 'Tasks', template: 'blank' }).value.database
+      store.updateDatabase(targetDb.id, {
+        properties: [
+          { id: 'title', name: 'Name', type: 'title', sortOrder: 0 },
+          { id: 'budget', name: 'Budget', type: 'number', numberFormat: 'currency', sortOrder: 1000 },
+          { id: 'progress', name: 'Progress', type: 'number', numberFormat: 'percent', sortOrder: 2000 },
+          { id: 'effort', name: 'Effort', type: 'number', numberFormat: 'plain', sortOrder: 3000 },
+        ],
+      })
+      const t1 = store.createDatabaseRow({
+        databaseId: targetDb.id,
+        title: 'T1',
+        properties: { budget: 1000, progress: 0.4, effort: 5 },
+      }).value.row
+      const t2 = store.createDatabaseRow({
+        databaseId: targetDb.id,
+        title: 'T2',
+        properties: { budget: 2500, progress: 0.8, effort: 10 },
+      }).value.row
+
+      const srcDb = store.createDatabase({ spaceId, title: 'Projects', template: 'blank' }).value.database
+      store.updateDatabase(srcDb.id, {
+        properties: [
+          { id: 'title', name: 'Name', type: 'title', sortOrder: 0 },
+          { id: 'tasks', name: 'Tasks', type: 'relation', relationDatabaseId: targetDb.id, sortOrder: 1000 },
+          {
+            id: 'roll_budget',
+            name: 'Total Budget',
+            type: 'rollup',
+            relationPropertyId: 'tasks',
+            targetPropertyId: 'budget',
+            rollupFunction: 'sum',
+            sortOrder: 2000,
+          },
+          {
+            id: 'roll_progress',
+            name: 'Avg Progress',
+            type: 'rollup',
+            relationPropertyId: 'tasks',
+            targetPropertyId: 'progress',
+            rollupFunction: 'average',
+            sortOrder: 3000,
+          },
+          {
+            id: 'roll_count',
+            name: 'Task Count',
+            type: 'rollup',
+            relationPropertyId: 'tasks',
+            targetPropertyId: 'budget',
+            rollupFunction: 'count_all',
+            sortOrder: 4000,
+          },
+          {
+            id: 'roll_effort',
+            name: 'Total Effort',
+            type: 'rollup',
+            relationPropertyId: 'tasks',
+            targetPropertyId: 'effort',
+            rollupFunction: 'sum',
+            numberFormat: 'currency', // should be ignored by normalizeProperties and inherited from target
+            sortOrder: 5000,
+          },
+        ],
+      })
+      store.createDatabaseRow({
+        databaseId: srcDb.id,
+        title: 'Alpha',
+        properties: { tasks: [t1.pageId, t2.pageId] },
+      })
+
+      const schema = store.getDatabase(srcDb.id)
+      const byId = Object.fromEntries(schema.properties.map(p => [p.id, p]))
+      assert.equal(byId.roll_budget.numberFormat, 'currency')
+      assert.equal(byId.roll_progress.numberFormat, 'percent')
+      assert.equal(byId.roll_count.numberFormat, undefined)
+      assert.equal(byId.roll_effort.numberFormat, 'plain')
+
+      const q = store.queryDatabase({ databaseId: srcDb.id }).value
+      const qById = Object.fromEntries(q.database.properties.map(p => [p.id, p]))
+      assert.equal(qById.roll_budget.numberFormat, 'currency')
+      assert.equal(qById.roll_progress.numberFormat, 'percent')
+      assert.equal(computeColumnAggregation(qById.roll_progress, q.rows, 'average').formatted, '60%')
+
+      // Changing target DB format dynamically updates rollup format without editing source DB.
+      store.updateDatabase(targetDb.id, {
+        properties: [
+          { id: 'title', name: 'Name', type: 'title', sortOrder: 0 },
+          { id: 'budget', name: 'Budget', type: 'number', numberFormat: 'currency', sortOrder: 1000 },
+          { id: 'progress', name: 'Progress', type: 'number', numberFormat: 'percent', sortOrder: 2000 },
+          { id: 'effort', name: 'Effort', type: 'number', numberFormat: 'currency', sortOrder: 3000 },
+        ],
+      })
+      const refreshed = store.getDatabase(srcDb.id)
+      const refEffort = refreshed.properties.find(p => p.id === 'roll_effort')
+      assert.equal(refEffort.numberFormat, 'currency')
+    } finally {
+      store.close()
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

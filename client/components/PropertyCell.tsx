@@ -103,14 +103,27 @@ export function formatTimestamp(value: unknown): string {
   return ''
 }
 
-export function formatDateValue(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) return ''
-  const raw = value.trim()
+export function formatDateInputValue(value: unknown): string {
+  const rawVal = value && typeof value === 'object' && !Array.isArray(value) && 'start' in value
+    ? (value as { start?: unknown }).start
+    : value
+  if (typeof rawVal !== 'string' || !rawVal.trim()) return ''
+  const raw = rawVal.trim()
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw)
   if (match) return `${match[1]}-${match[2]}-${match[3]}`
   const d = new Date(raw)
   if (Number.isNaN(d.getTime())) return raw
   return d.toISOString().slice(0, 10)
+}
+
+export function formatDateValue(value: unknown): string {
+  if (value && typeof value === 'object' && !Array.isArray(value) && 'start' in value) {
+    const start = formatDateInputValue((value as { start?: unknown }).start)
+    if (!start) return ''
+    const end = 'end' in value ? formatDateInputValue((value as { end?: unknown }).end) : ''
+    return end ? `${start} → ${end}` : start
+  }
+  return formatDateInputValue(value)
 }
 
 export function formatNumberValue(
@@ -519,7 +532,7 @@ export function PropertyCell({
             type="date"
             className="mn-db-cell-input"
             autoFocus
-            value={formatDateValue(value)}
+            value={formatDateInputValue(value)}
             onChange={(e) => {
               onChange(e.target.value || null)
               setEditing(false)
@@ -598,7 +611,14 @@ export function PropertyCell({
 
   // ---- Formula / Rollup (computed, read-only) -----------------------------
   if (property.type === 'formula' || property.type === 'rollup') {
-    const formatted = formatComputedValue(value, property.numberFormat)
+    const isWholePercentRollup =
+      property.type === 'rollup' &&
+      (property.rollupFunction === 'percent_empty' || property.rollupFunction === 'percent_not_empty') &&
+      typeof value === 'number' &&
+      Number.isFinite(value)
+    const formatted = isWholePercentRollup
+      ? { text: `${value}%`, empty: false, error: false }
+      : formatComputedValue(value, property.numberFormat)
     return (
       <div
         ref={cellRef}
