@@ -58,19 +58,37 @@ export const CALLOUT_COLORS = [
 
 export const TEXT_COLORS = [
   { id: '', label: 'Default', value: '' },
-  { id: 'gray', label: 'Gray', value: '#64748b' },
-  { id: 'red', label: 'Red', value: '#dc2626' },
-  { id: 'amber', label: 'Amber', value: '#d97706' },
-  { id: 'green', label: 'Green', value: '#059669' },
-  { id: 'blue', label: 'Blue', value: '#2563eb' },
-  { id: 'purple', label: 'Purple', value: '#7c3aed' },
+  { id: 'gray', label: 'Gray', value: '#787774' },
+  { id: 'brown', label: 'Brown', value: '#9F6B53' },
+  { id: 'orange', label: 'Orange', value: '#D9730D' },
+  { id: 'yellow', label: 'Yellow', value: '#CB912F' },
+  { id: 'green', label: 'Green', value: '#448361' },
+  { id: 'blue', label: 'Blue', value: '#337EA9' },
+  { id: 'purple', label: 'Purple', value: '#9065B0' },
+  { id: 'pink', label: 'Pink', value: '#C14C8A' },
+  { id: 'red', label: 'Red', value: '#D44C47' },
 ]
 
 export const HIGHLIGHT_COLORS = [
-  { id: '', label: 'None', value: '' },
-  { id: 'yellow', label: 'Yellow', value: 'rgba(250, 204, 21, 0.35)' },
-  { id: 'green', label: 'Green', value: 'rgba(52, 211, 153, 0.3)' },
-  { id: 'blue', label: 'Blue', value: 'rgba(96, 165, 250, 0.3)' },
-  { id: 'pink', label: 'Pink', value: 'rgba(244, 114, 182, 0.28)' },
-  { id: 'purple', label: 'Purple', value: 'rgba(167, 139, 250, 0.3)' },
+  { id: '', label: 'Default', value: '' },
+  { id: 'gray', label: 'Gray', value: 'rgba(155, 154, 151, 0.22)' },
+  { id: 'brown', label: 'Brown', value: 'rgba(159, 107, 83, 0.22)' },
+  { id: 'orange', label: 'Orange', value: 'rgba(217, 115, 13, 0.22)' },
+  { id: 'yellow', label: 'Yellow', value: 'rgba(250, 204, 21, 0.30)' },
+  { id: 'green', label: 'Green', value: 'rgba(68, 131, 97, 0.22)' },
+  { id: 'blue', label: 'Blue', value: 'rgba(51, 126, 169, 0.22)' },
+  { id: 'purple', label: 'Purple', value: 'rgba(144, 101, 176, 0.22)' },
+  { id: 'pink', label: 'Pink', value: 'rgba(193, 76, 138, 0.22)' },
+  { id: 'red', label: 'Red', value: 'rgba(212, 76, 71, 0.22)' },
 ]
+
+/**
+ * Validate and normalize a user-entered link URL, blocking unsafe schemes.
+ */
+export function normalizeLinkUrl(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed || /\s/.test(trimmed)) return null
+  if (/^(javascript|data|vbscript):/i.test(trimmed)) return null
+  if (/^(https?:\/\/|mailto:|#|\/)/i.test(trimmed)) return trimmed
+  return `https://${trimmed}`
+}

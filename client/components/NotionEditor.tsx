@@ -33,6 +33,7 @@ import {
   CURATED_EMOJIS,
   HIGHLIGHT_COLORS,
   TEXT_COLORS,
+  normalizeLinkUrl,
   resolveCoverStyle,
 } from '../constants'
 import { dbApi } from '../db-api'
@@ -56,6 +57,7 @@ import {
   Toggle,
   createPageLinkExtension,
 } from '../extensions/blocks'
+import { createNotionCodeBlock } from '../extensions/code-block'
 import {
   DatabaseEmbedPicker,
   DatabaseEmbedProvider,
@@ -119,6 +121,47 @@ interface HoveredBlock {
 interface BubbleState {
   left: number
   top: number
+}
+
+interface RecentColorEntry {
+  kind: 'text' | 'bg'
+  value: string
+}
+
+const RECENT_COLORS_KEY = 'dsh-my-notion.recent-colors'
+let recentColorsMemory: RecentColorEntry[] = []
+
+function readRecentColors(): RecentColorEntry[] {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(RECENT_COLORS_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter((e): e is RecentColorEntry => (
+              Boolean(e) && (e.kind === 'text' || e.kind === 'bg') && typeof e.value === 'string' && e.value.length > 0
+            ))
+            .slice(0, 6)
+        }
+      }
+    }
+  } catch {
+    // Ignore storage unavailability.
+  }
+  return recentColorsMemory
+}
+
+function writeRecentColors(entries: RecentColorEntry[]): void {
+  const capped = entries.slice(0, 6)
+  recentColorsMemory = capped
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(RECENT_COLORS_KEY, JSON.stringify(capped))
+    }
+  } catch {
+    // Ignore storage unavailability.
+  }
 }
 
 const SAVE_DEBOUNCE_MS = 400
@@ -235,6 +278,12 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const [triggerIndex, setTriggerIndex] = useState(0)
   const [bubble, setBubble] = useState<BubbleState | null>(null)
   const [, setBubbleTick] = useState(0)
+  const [bubbleSubmenu, setBubbleSubmenu] = useState<'link' | 'color' | null>(null)
+  const [linkInput, setLinkInput] = useState('')
+  const [linkError, setLinkError] = useState<string | null>(null)
+  const [recentColors, setRecentColors] = useState<RecentColorEntry[]>(() => readRecentColors())
+  const savedSelectionRef = useRef<{ from: number; to: number } | null>(null)
+  const linkInputRef = useRef<HTMLInputElement | null>(null)
 
   const [hoveredBlock, setHoveredBlock] = useState<HoveredBlock | null>(null)
   const [blockMenuPos, setBlockMenuPos] = useState<{ x: number; y: number; block: HoveredBlock } | null>(null)
@@ -359,7 +408,9 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const extensions = useMemo(() => [
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
+      codeBlock: false,
     }),
+    createNotionCodeBlock(() => tRef.current),
     Placeholder.configure({
       placeholder: () => tRef.current('page.bodyPlaceholder'),
     }),
@@ -630,6 +681,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       setCoverPickerOpen(false)
       setActionsMenuOpen(false)
       setBlockMenuPos(null)
+      setBubbleSubmenu(null)
+      setLinkError(null)
     }
     window.addEventListener('click', close)
     return () => {
@@ -640,6 +693,101 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       }
     }
   }, [])
+
+  // Reset bubble submenu whenever selection clears.
+  useEffect(() => {
+    if (!bubble) {
+      setBubbleSubmenu(null)
+      setLinkError(null)
+    }
+  }, [bubble])
+
+  // Focus & select link input when the link popover opens.
+  useEffect(() => {
+    if (bubbleSubmenu === 'link') {
+      const id = window.requestAnimationFrame(() => {
+        linkInputRef.current?.focus()
+        linkInputRef.current?.select()
+      })
+      return () => window.cancelAnimationFrame(id)
+    }
+  }, [bubbleSubmenu])
+
+  // Dismiss bubble submenu on Escape and return focus to editor.
+  useEffect(() => {
+    if (!bubbleSubmenu) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setBubbleSubmenu(null)
+        setLinkError(null)
+        editor?.commands.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [bubbleSubmenu, editor])
+
+  const captureBubbleSelection = useCallback(() => {
+    if (!editor) return
+    const { from, to, empty } = editor.state.selection
+    if (!empty) savedSelectionRef.current = { from, to }
+  }, [editor])
+
+  const withSavedSelection = useCallback((fn: (chain: ReturnType<Editor['chain']>) => ReturnType<Editor['chain']>) => {
+    if (!editor) return
+    let chain = editor.chain().focus()
+    if (editor.state.selection.empty && savedSelectionRef.current) {
+      chain = chain.setTextSelection(savedSelectionRef.current)
+    }
+    fn(chain).run()
+  }, [editor])
+
+  const pushRecentColor = useCallback((entry: RecentColorEntry) => {
+    const key = entry.value.toLowerCase()
+    setRecentColors((prev) => {
+      const next = [entry, ...prev.filter(e => !(e.kind === entry.kind && e.value.toLowerCase() === key))].slice(0, 6)
+      writeRecentColors(next)
+      return next
+    })
+  }, [])
+
+  const applyTextColor = useCallback((color: string, recordRecent = true) => {
+    if (!color) {
+      withSavedSelection(c => c.unsetColor())
+    } else {
+      withSavedSelection(c => c.setColor(color))
+      if (recordRecent) pushRecentColor({ kind: 'text', value: color })
+    }
+  }, [withSavedSelection, pushRecentColor])
+
+  const applyBgColor = useCallback((color: string, recordRecent = true) => {
+    if (!color) {
+      withSavedSelection(c => c.unsetHighlight())
+    } else {
+      withSavedSelection(c => c.setHighlight({ color }))
+      if (recordRecent) pushRecentColor({ kind: 'bg', value: color })
+    }
+  }, [withSavedSelection, pushRecentColor])
+
+  const handleLinkSubmit = useCallback(() => {
+    const raw = linkInput.trim()
+    if (!raw) {
+      withSavedSelection(c => c.extendMarkRange('link').unsetLink())
+      setLinkError(null)
+      setBubbleSubmenu(null)
+      return
+    }
+    const normalized = normalizeLinkUrl(raw)
+    if (!normalized) {
+      setLinkError(t('bubble.linkInvalid'))
+      return
+    }
+    withSavedSelection(c => c.extendMarkRange('link').setLink({ href: normalized }))
+    setLinkError(null)
+    setBubbleSubmenu(null)
+  }, [linkInput, withSavedSelection, t])
 
   // Dismiss database embed picker on Escape.
   useEffect(() => {
@@ -1567,50 +1715,53 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
           <div className="mn-bubble-sep" />
           <button
             type="button"
-            className={`mn-bubble-btn${editor.isActive('link') ? ' active' : ''}`}
+            className={`mn-bubble-btn${editor.isActive('link') || bubbleSubmenu === 'link' ? ' active' : ''}`}
             title={t('bubble.link')}
             onMouseDown={e => e.preventDefault()}
             onClick={() => {
-              const prev = editor.getAttributes('link').href || ''
-              const url = window.prompt(t('bubble.linkPrompt'), prev)
-              if (url === null) return
-              if (url.trim() === '') editor.chain().focus().unsetLink().run()
-              else editor.chain().focus().extendMarkRange('link').setLink({ href: url.trim() }).run()
+              captureBubbleSelection()
+              const currentHref = String(editor.getAttributes('link').href || '')
+              setLinkInput(currentHref)
+              setLinkError(null)
+              setBubbleSubmenu(prev => (prev === 'link' ? null : 'link'))
             }}
           >
             🔗
           </button>
-          <div className="mn-bubble-sep" />
-          {TEXT_COLORS.slice(0, 5).map(c => (
-            <button
-              key={`tc_${c.id}`}
-              type="button"
-              className="mn-bubble-btn"
-              title={`${t('bubble.textColor')}: ${c.label}`}
-              style={{ color: c.value || undefined }}
-              onMouseDown={e => e.preventDefault()}
-              onClick={() => {
-                if (!c.value) editor.chain().focus().unsetColor().run()
-                else editor.chain().focus().setColor(c.value).run()
+          <button
+            type="button"
+            className={`mn-bubble-btn mn-bubble-color-btn${bubbleSubmenu === 'color' ? ' active' : ''}`}
+            title={t('bubble.color')}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => {
+              captureBubbleSelection()
+              setLinkError(null)
+              setBubbleSubmenu(prev => (prev === 'color' ? null : 'color'))
+            }}
+          >
+            <span
+              className="mn-bubble-color-glyph"
+              style={{
+                color: (editor.getAttributes('textStyle').color as string | undefined) || undefined,
+                background: (editor.getAttributes('highlight').color as string | undefined) || undefined,
               }}
             >
               A
-            </button>
-          ))}
-          <div className="mn-bubble-sep" />
-          {HIGHLIGHT_COLORS.slice(1, 4).map(h => (
-            <button
-              key={`hl_${h.id}`}
-              type="button"
-              className="mn-bubble-btn"
-              title={`${t('bubble.highlight')}: ${h.label}`}
-              style={{ background: h.value }}
-              onMouseDown={e => e.preventDefault()}
-              onClick={() => editor.chain().focus().toggleHighlight({ color: h.value }).run()}
-            >
-              H
-            </button>
-          ))}
+            </span>
+            <span className="mn-bubble-caret" aria-hidden="true">▾</span>
+          </button>
+          <button
+            type="button"
+            className="mn-bubble-btn"
+            title={t('bubble.clearFormat')}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => {
+              setBubbleSubmenu(null)
+              editor.chain().focus().unsetAllMarks().run()
+            }}
+          >
+            Tx
+          </button>
           <div className="mn-bubble-sep" />
           <select
             className="mn-bubble-btn"
@@ -1635,6 +1786,160 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
             <option value="h3">{t('block.h3')}</option>
           </select>
         </div>,
+        document.body,
+      )}
+
+      {/* Selection Bubble Secondary Popover (Link / Color) */}
+      {bubble && bubbleSubmenu && editor && typeof document !== 'undefined' && createPortal(
+        (() => {
+          const popWidth = bubbleSubmenu === 'link' ? 320 : 260
+          const estHeight = bubbleSubmenu === 'link' ? 104 : 248
+          const left = Math.max(12, Math.min(bubble.left, window.innerWidth - popWidth - 12))
+          const top = bubble.top + 42 + estHeight > window.innerHeight - 12 && bubble.top - estHeight - 8 >= 12
+            ? bubble.top - estHeight - 8
+            : Math.min(bubble.top + 42, Math.max(12, window.innerHeight - estHeight - 12))
+          const activeTextColor = String(editor.getAttributes('textStyle').color || '').toLowerCase()
+          const activeBgColor = String(editor.getAttributes('highlight').color || '').toLowerCase()
+          const activeHref = String(editor.getAttributes('link').href || '')
+
+          return (
+            <div
+              className="mn-bubble-subpop"
+              style={{ left, top }}
+              onClick={e => e.stopPropagation()}
+            >
+              {bubbleSubmenu === 'link' ? (
+                <form
+                  className="mn-link-pop"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    handleLinkSubmit()
+                  }}
+                >
+                  <div className="mn-link-row">
+                    <input
+                      ref={linkInputRef}
+                      type="text"
+                      className="mn-link-input"
+                      placeholder={t('bubble.linkPlaceholder')}
+                      value={linkInput}
+                      onChange={(e) => {
+                        setLinkInput(e.target.value)
+                        if (linkError) setLinkError(null)
+                      }}
+                    />
+                    <button type="submit" className="mn-link-apply">
+                      {t('bubble.linkApply')}
+                    </button>
+                  </div>
+                  {linkError && <div className="mn-subpop-err">{linkError}</div>}
+                  {activeHref && (
+                    <div className="mn-link-actions">
+                      <button
+                        type="button"
+                        className="mn-link-action-btn"
+                        onClick={() => {
+                          const safe = normalizeLinkUrl(activeHref)
+                          if (safe) window.open(safe, '_blank', 'noopener,noreferrer')
+                        }}
+                      >
+                        <span aria-hidden="true">↗</span>
+                        <span>{t('bubble.linkOpen')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mn-link-action-btn danger"
+                        onClick={() => {
+                          withSavedSelection(c => c.extendMarkRange('link').unsetLink())
+                          setLinkInput('')
+                          setLinkError(null)
+                          setBubbleSubmenu(null)
+                        }}
+                      >
+                        <span aria-hidden="true">×</span>
+                        <span>{t('bubble.linkRemove')}</span>
+                      </button>
+                    </div>
+                  )}
+                </form>
+              ) : (
+                <div className="mn-color-pop">
+                  {recentColors.length > 0 && (
+                    <div className="mn-color-section">
+                      <div className="mn-color-section-title">{t('bubble.recentColors')}</div>
+                      <div className="mn-color-recent-row">
+                        {recentColors.map((entry, idx) => (
+                          <button
+                            key={`${entry.kind}:${entry.value}:${idx}`}
+                            type="button"
+                            className="mn-color-chip"
+                            title={`${entry.kind === 'text' ? t('bubble.textColor') : t('bubble.bgColor')}: ${entry.value}`}
+                            style={entry.kind === 'text' ? { color: entry.value } : { background: entry.value }}
+                            onMouseDown={e => e.preventDefault()}
+                            onClick={() => {
+                              if (entry.kind === 'text') applyTextColor(entry.value, true)
+                              else applyBgColor(entry.value, true)
+                            }}
+                          >
+                            A
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="mn-color-section">
+                    <div className="mn-color-section-title">{t('bubble.textColor')}</div>
+                    <div className="mn-color-grid">
+                      {TEXT_COLORS.map((c) => {
+                        const isSelected = c.value
+                          ? activeTextColor === c.value.toLowerCase()
+                          : !activeTextColor
+                        return (
+                          <button
+                            key={`tc_${c.id || 'default'}`}
+                            type="button"
+                            className={`mn-color-chip${isSelected ? ' active' : ''}`}
+                            title={c.label}
+                            style={{ color: c.value || undefined }}
+                            onMouseDown={e => e.preventDefault()}
+                            onClick={() => applyTextColor(c.value, Boolean(c.value))}
+                          >
+                            A
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="mn-color-section">
+                    <div className="mn-color-section-title">{t('bubble.bgColor')}</div>
+                    <div className="mn-color-grid">
+                      {HIGHLIGHT_COLORS.map((h) => {
+                        const isSelected = h.value
+                          ? activeBgColor === h.value.toLowerCase()
+                          : !activeBgColor
+                        return (
+                          <button
+                            key={`bg_${h.id || 'default'}`}
+                            type="button"
+                            className={`mn-color-chip${isSelected ? ' active' : ''}`}
+                            title={h.label}
+                            style={{ background: h.value || undefined }}
+                            onMouseDown={e => e.preventDefault()}
+                            onClick={() => applyBgColor(h.value, Boolean(h.value))}
+                          >
+                            A
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        })(),
         document.body,
       )}
 

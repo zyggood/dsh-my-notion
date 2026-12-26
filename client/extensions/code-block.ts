@@ -1,0 +1,268 @@
+/**
+ * Multi-language syntax-highlighted CodeBlock powered by `lowlight` (common
+ * bundle: 35+ languages) with a pure-DOM NodeView header containing a language
+ * selector and a one-click Copy button.
+ */
+import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
+import { common, createLowlight } from 'lowlight'
+
+import type { TFn } from '../types'
+
+const lowlight = createLowlight(common)
+
+export interface CodeLanguageOption {
+  readonly value: string
+  readonly label: string
+}
+
+export const CODE_LANGUAGES: readonly CodeLanguageOption[] = [
+  { value: '', label: 'Plain text' },
+  { value: 'typescript', label: 'TypeScript' },
+  { value: 'javascript', label: 'JavaScript' },
+  { value: 'python', label: 'Python' },
+  { value: 'java', label: 'Java' },
+  { value: 'go', label: 'Go' },
+  { value: 'rust', label: 'Rust' },
+  { value: 'c', label: 'C' },
+  { value: 'cpp', label: 'C++' },
+  { value: 'csharp', label: 'C#' },
+  { value: 'sql', label: 'SQL' },
+  { value: 'json', label: 'JSON' },
+  { value: 'yaml', label: 'YAML' },
+  { value: 'xml', label: 'HTML / XML' },
+  { value: 'css', label: 'CSS' },
+  { value: 'scss', label: 'SCSS' },
+  { value: 'less', label: 'Less' },
+  { value: 'bash', label: 'Bash' },
+  { value: 'shell', label: 'Shell' },
+  { value: 'markdown', label: 'Markdown' },
+  { value: 'diff', label: 'Diff' },
+  { value: 'php', label: 'PHP' },
+  { value: 'ruby', label: 'Ruby' },
+  { value: 'kotlin', label: 'Kotlin' },
+  { value: 'swift', label: 'Swift' },
+  { value: 'objectivec', label: 'Objective-C' },
+  { value: 'graphql', label: 'GraphQL' },
+  { value: 'ini', label: 'INI / TOML' },
+  { value: 'makefile', label: 'Makefile' },
+  { value: 'lua', label: 'Lua' },
+  { value: 'r', label: 'R' },
+  { value: 'perl', label: 'Perl' },
+  { value: 'vbnet', label: 'VB.NET' },
+  { value: 'wasm', label: 'WebAssembly' },
+  { value: 'arduino', label: 'Arduino' },
+]
+
+const LANGUAGE_ALIASES: Record<string, string> = {
+  ts: 'typescript',
+  tsx: 'typescript',
+  js: 'javascript',
+  jsx: 'javascript',
+  mjs: 'javascript',
+  cjs: 'javascript',
+  py: 'python',
+  sh: 'bash',
+  zsh: 'bash',
+  yml: 'yaml',
+  toml: 'ini',
+  html: 'xml',
+  htm: 'xml',
+  svg: 'xml',
+  md: 'markdown',
+  cs: 'csharp',
+  'c++': 'cpp',
+  golang: 'go',
+  rs: 'rust',
+  rb: 'ruby',
+  kt: 'kotlin',
+  objc: 'objectivec',
+  text: '',
+  plaintext: '',
+  plain: '',
+}
+
+const KNOWN_LANG_VALUES = new Set(CODE_LANGUAGES.map(l => l.value))
+
+function normalizeLanguage(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const lower = raw.trim().toLowerCase()
+  if (!lower) return ''
+  if (lower in LANGUAGE_ALIASES) return LANGUAGE_ALIASES[lower]
+  return lower
+}
+
+function copyTextFallback(text: string): boolean {
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    ta.style.pointerEvents = 'none'
+    document.body.appendChild(ta)
+    ta.focus()
+    ta.select()
+    const ok = document.execCommand('copy')
+    ta.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
+
+export function createNotionCodeBlock(getT: () => TFn) {
+  return CodeBlockLowlight.extend({
+    addKeyboardShortcuts() {
+      return {
+        ...this.parent?.(),
+        Tab: () => {
+          if (!this.editor.isActive('codeBlock')) return false
+          return this.editor.commands.insertContent('  ')
+        },
+      }
+    },
+
+    addNodeView() {
+      return ({ node, editor, getPos }) => {
+        let latestNode = node
+        let copyTimer: number | null = null
+
+        const dom = document.createElement('div')
+        dom.className = 'mn-codeblock'
+        if (node.attrs.bgColor) dom.dataset.bgColor = String(node.attrs.bgColor)
+
+        const bar = document.createElement('div')
+        bar.className = 'mn-codeblock-bar'
+        bar.contentEditable = 'false'
+
+        const select = document.createElement('select')
+        select.className = 'mn-codeblock-lang'
+        select.setAttribute('aria-label', getT()('codeBlock.language'))
+
+        for (const lang of CODE_LANGUAGES) {
+          const opt = document.createElement('option')
+          opt.value = lang.value
+          opt.textContent = lang.value === '' ? getT()('codeBlock.plainText') : lang.label
+          select.appendChild(opt)
+        }
+
+        let customOption: HTMLOptionElement | null = null
+        const syncSelectValue = (rawLang: unknown) => {
+          const normalized = normalizeLanguage(rawLang)
+          if (KNOWN_LANG_VALUES.has(normalized)) {
+            if (customOption) {
+              customOption.remove()
+              customOption = null
+            }
+            select.value = normalized
+          } else {
+            if (!customOption) {
+              customOption = document.createElement('option')
+              select.appendChild(customOption)
+            }
+            customOption.value = normalized
+            customOption.textContent = String(rawLang || normalized)
+            select.value = normalized
+          }
+          dom.dataset.language = normalized
+        }
+
+        const copyBtn = document.createElement('button')
+        copyBtn.type = 'button'
+        copyBtn.className = 'mn-codeblock-copy'
+        copyBtn.textContent = getT()('codeBlock.copy')
+
+        const pre = document.createElement('pre')
+        pre.className = 'mn-codeblock-pre'
+
+        const code = document.createElement('code')
+        const syncCodeClass = (rawLang: unknown) => {
+          const normalized = normalizeLanguage(rawLang)
+          code.className = normalized ? `hljs language-${normalized}` : 'hljs'
+        }
+
+        syncSelectValue(node.attrs.language)
+        syncCodeClass(node.attrs.language)
+
+        select.addEventListener('change', (event) => {
+          event.stopPropagation()
+          const pos = typeof getPos === 'function' ? getPos() : undefined
+          if (typeof pos !== 'number') return
+          const currentNode = editor.state.doc.nodeAt(pos)
+          if (!currentNode) return
+          const nextLang = select.value || null
+          editor.view.dispatch(
+            editor.state.tr.setNodeMarkup(pos, undefined, { ...currentNode.attrs, language: nextLang }),
+          )
+        })
+
+        copyBtn.addEventListener('mousedown', (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+        })
+
+        copyBtn.addEventListener('click', (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          const text = latestNode.textContent
+          const showCopied = () => {
+            if (copyTimer !== null) window.clearTimeout(copyTimer)
+            copyBtn.classList.add('copied')
+            copyBtn.textContent = `✓ ${getT()('codeBlock.copied')}`
+            copyTimer = window.setTimeout(() => {
+              copyTimer = null
+              copyBtn.classList.remove('copied')
+              copyBtn.textContent = getT()('codeBlock.copy')
+            }, 1500)
+          }
+
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(text).then(showCopied).catch(() => {
+              if (copyTextFallback(text)) showCopied()
+            })
+          } else if (copyTextFallback(text)) {
+            showCopied()
+          }
+        })
+
+        pre.appendChild(code)
+        bar.appendChild(select)
+        bar.appendChild(copyBtn)
+        dom.appendChild(bar)
+        dom.appendChild(pre)
+
+        return {
+          dom,
+          contentDOM: code,
+          update(updatedNode) {
+            if (updatedNode.type.name !== 'codeBlock') return false
+            latestNode = updatedNode
+            syncSelectValue(updatedNode.attrs.language)
+            syncCodeClass(updatedNode.attrs.language)
+            if (updatedNode.attrs.bgColor) dom.dataset.bgColor = String(updatedNode.attrs.bgColor)
+            else delete dom.dataset.bgColor
+            return true
+          },
+          stopEvent(event) {
+            return event.target instanceof Node && bar.contains(event.target)
+          },
+          ignoreMutation(mutation) {
+            if (bar.contains(mutation.target)) return true
+            if (mutation.type === 'attributes' && (mutation.target === dom || mutation.target === pre || mutation.target === code)) {
+              return true
+            }
+            return false
+          },
+          destroy() {
+            if (copyTimer !== null) {
+              window.clearTimeout(copyTimer)
+              copyTimer = null
+            }
+          },
+        }
+      }
+    },
+  }).configure({
+    lowlight,
+    defaultLanguage: null,
+  })
+}
