@@ -8,8 +8,36 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { PanelIcon } from '../Icon'
 import type { FooterTreeSnapshot, PageMeta, SpaceItem, TFn } from '../types'
+
+function TriangleIcon({ open }: { open: boolean }): JSX.Element {
+  return (
+    <svg width="8" height="8" viewBox="0 0 8 8" className={`mn-dsh-footer-arrow${open ? ' open' : ''}`} aria-hidden="true">
+      <path d="M2 1.2L6.6 4 2 6.8z" fill="currentColor" />
+    </svg>
+  )
+}
+
+function FolderIcon({ open }: { open: boolean }): JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
+      {open
+        ? <path d="M2 4.5V12a1 1 0 0 0 1 1h10l1.2-5H4.2L3 12M2 4.5A1 1 0 0 1 3 3.5h3.2l1.2 1.5H13a1 1 0 0 1 1 1V8" />
+        : <path d="M2 4.5A1 1 0 0 1 3 3.5h3.2l1.2 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />}
+    </svg>
+  )
+}
+
+function PageGlyph({ page }: { page: PageMeta }): JSX.Element {
+  if (page.icon) return <span>{page.icon}</span>
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {page.kind === 'database'
+        ? <path d="M2.5 3.5h11v9h-11zM2.5 6.8h11M6.3 6.8v5.7" />
+        : <path d="M4 2.5h5.5L12.5 5.5v8h-8.5zM6 8h4.5M6 10.5h3" />}
+    </svg>
+  )
+}
 
 interface FooterTreeState {
   loaded: boolean
@@ -394,36 +422,40 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
   // Collapsed 56px rail already shows the My Notion icon in sidebar.panellist.
   if (!wide) return null
 
-  const pageGlyph = (page: PageMeta) => page.icon || (page.kind === 'database' ? '📊' : '📄')
-
   const renderPageRows = (page: PageMeta, depth: number, visited: Set<string>): JSX.Element | null => {
     if (visited.has(page.id)) return null
     const nextVisited = new Set(visited)
     nextVisited.add(page.id)
     const kids = childrenByKey.get(`${page.spaceId}::${page.id}`) ?? []
+    const hasKids = kids.length > 0
     const isExpanded = expandedPages.has(page.id)
     const isActive = snap.selectedPageId === page.id
 
     return (
       <div key={page.id}>
         <div
-          className={`mn-dsh-footer-row${isActive ? ' active' : ''}`}
-          style={{ paddingLeft: 10 + depth * 12 }}
+          className={`mn-dsh-footer-row${hasKids ? ' expandable' : ''}${isActive ? ' active' : ''}`}
+          style={{ paddingInlineStart: `calc(var(--dsh-sidebar-row-padding, 12px) - var(--dsh-sidebar-paint-inset, 3px) + ${depth * 16}px)` }}
           onClick={() => onSelectPage(page.id)}
           title={page.title || t('footerTree.untitled')}
         >
-          <button
-            type="button"
-            className={`mn-dsh-footer-chev${kids.length === 0 ? ' leaf' : ''}`}
-            aria-label={t('footerTree.toggle')}
-            onClick={(e) => {
-              e.stopPropagation()
-              if (kids.length > 0) togglePage(page.id)
-            }}
-          >
-            {isExpanded ? '▾' : '▸'}
-          </button>
-          <span className="mn-dsh-footer-icon" aria-hidden="true">{pageGlyph(page)}</span>
+          {hasKids ? (
+            <button
+              type="button"
+              className="mn-dsh-footer-slot mn-dsh-footer-slot-btn"
+              aria-label={t('footerTree.toggle')}
+              aria-expanded={isExpanded}
+              onClick={(e) => {
+                e.stopPropagation()
+                togglePage(page.id)
+              }}
+            >
+              <span className={`mn-dsh-footer-glyph-idle${isActive ? ' active' : ''}`} aria-hidden="true"><PageGlyph page={page} /></span>
+              <span className="mn-dsh-footer-glyph-hover" aria-hidden="true"><TriangleIcon open={isExpanded} /></span>
+            </button>
+          ) : (
+            <span className={`mn-dsh-footer-slot${isActive ? ' active' : ''}`} aria-hidden="true"><PageGlyph page={page} /></span>
+          )}
           <span className="mn-dsh-footer-label">{page.title || t('footerTree.untitled')}</span>
           <span className="mn-dsh-footer-row-actions">
             <button
@@ -470,11 +502,8 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
           aria-label={t('footerTree.toggle')}
           onClick={() => setExpanded(v => !v)}
         >
-          <span className="mn-dsh-footer-glyph" aria-hidden="true">
-            <PanelIcon size={16} active={expanded} />
-          </span>
           <span className="mn-dsh-footer-title">{t('panel.title')}</span>
-          <span className="mn-dsh-footer-head-chev" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+          <span className="mn-dsh-footer-head-chev" aria-hidden="true"><TriangleIcon open={expanded} /></span>
         </button>
         <div className="mn-dsh-footer-actions">
           <button
@@ -539,11 +568,10 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
                   <div
                     key={`fav:${page.id}`}
                     className={`mn-dsh-footer-row${snap.selectedPageId === page.id ? ' active' : ''}`}
-                    style={{ paddingLeft: 18 }}
                     onClick={() => onSelectPage(page.id)}
                     title={page.title || t('footerTree.untitled')}
                   >
-                    <span className="mn-dsh-footer-icon" aria-hidden="true">{pageGlyph(page)}</span>
+                    <span className={`mn-dsh-footer-slot${snap.selectedPageId === page.id ? ' active' : ''}`} aria-hidden="true"><PageGlyph page={page} /></span>
                     <span className="mn-dsh-footer-label">{page.title || t('footerTree.untitled')}</span>
                   </div>
                 ))}
@@ -558,29 +586,36 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
               {snap.spaces.map((space) => {
                 const isOpen = expandedSpaces.has(space.id)
                 const roots = childrenByKey.get(`${space.id}::__root__`) ?? []
+                const spaceHasActive = Boolean(snap.selectedPageId && pageById.get(snap.selectedPageId)?.spaceId === space.id)
                 return (
                   <div key={space.id}>
                     <div
-                      className="mn-dsh-footer-row space"
+                      className="mn-dsh-footer-row space expandable"
                       onClick={() => toggleSpace(space.id)}
                       title={space.name}
                     >
-                      <span className="mn-dsh-footer-chev" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
-                      <span className="mn-dsh-footer-icon" aria-hidden="true">{space.icon || '📁'}</span>
+                      <span className="mn-dsh-footer-slot" aria-hidden="true">
+                        <span className={`mn-dsh-footer-glyph-idle${spaceHasActive ? ' active' : ''}`}>
+                          {!space.icon || space.icon === '📁' ? <FolderIcon open={isOpen} /> : space.icon}
+                        </span>
+                        <span className="mn-dsh-footer-glyph-hover"><TriangleIcon open={isOpen} /></span>
+                      </span>
                       <span className="mn-dsh-footer-label">{space.name}</span>
-                      <button
-                        type="button"
-                        className="mn-dsh-footer-add"
-                        title={t('footerTree.newPage')}
-                        aria-label={t('footerTree.newPage')}
-                        disabled={creating}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          openCreateMenu(e.currentTarget, space.id)
-                        }}
-                      >
-                        +
-                      </button>
+                      <span className="mn-dsh-footer-row-actions">
+                        <button
+                          type="button"
+                          className="mn-dsh-footer-add"
+                          title={t('footerTree.newPage')}
+                          aria-label={t('footerTree.newPage')}
+                          disabled={creating}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            openCreateMenu(e.currentTarget, space.id)
+                          }}
+                        >
+                          +
+                        </button>
+                      </span>
                     </div>
                     {isOpen && (
                       roots.length > 0
