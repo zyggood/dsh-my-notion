@@ -370,7 +370,8 @@ export const EDITOR_STYLES = `
   white-space: nowrap;
 }
 
-.mn-crumb-btn:hover {
+.mn-crumb-btn:hover,
+.mn-crumb-btn.open {
   background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.05));
   color: var(--dsw-alias-label-primary, #1f2329);
 }
@@ -378,6 +379,25 @@ export const EDITOR_STYLES = `
 .mn-crumb-btn.current {
   color: var(--dsw-alias-label-primary, #1f2329);
   font-weight: 500;
+}
+
+.mn-crumb-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mn-crumb-caret {
+  font-size: 10px;
+  opacity: 0.5;
+  flex-shrink: 0;
+  transition: opacity 120ms ease;
+}
+
+.mn-crumb-btn:hover .mn-crumb-caret,
+.mn-crumb-btn.open .mn-crumb-caret {
+  opacity: 0.9;
 }
 
 .mn-crumb-sep {
@@ -803,6 +823,13 @@ export const EDITOR_STYLES = `
   padding-left: 22px;
   margin: 4px 0;
 }
+
+.mn-editor-wrap .ProseMirror ol { list-style-type: decimal; }
+.mn-editor-wrap .ProseMirror ol ol { list-style-type: lower-alpha; }
+.mn-editor-wrap .ProseMirror ol ol ol { list-style-type: lower-roman; }
+.mn-editor-wrap .ProseMirror ol ol ol ol { list-style-type: decimal; }
+.mn-editor-wrap .ProseMirror ol ol ol ol ol { list-style-type: lower-alpha; }
+.mn-editor-wrap .ProseMirror ol ol ol ol ol ol { list-style-type: lower-roman; }
 
 .mn-editor-wrap .ProseMirror li {
   margin: 2px 0;
@@ -2211,6 +2238,14 @@ export const EDITOR_STYLES = `
   gap: 8px;
   width: 100%;
   text-align: left;
+}
+
+.mn-portal-scroll-group {
+  max-height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .mn-portal-menu .mn-menu-item.active {

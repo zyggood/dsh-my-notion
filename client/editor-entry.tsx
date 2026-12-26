@@ -12,6 +12,7 @@ import en from '../locale/en.json'
 import zh from '../locale/zh.json'
 
 import { notionApi } from './api'
+import { BreadcrumbTrail } from './components/BreadcrumbTrail'
 import { DatabaseView } from './components/DatabaseView'
 import { DataPortabilityModal } from './components/DataPortabilityModal'
 import { NotionEditor } from './components/NotionEditor'
@@ -268,23 +269,25 @@ function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element
             <>
               <div className="mn-menu-sep" />
               <div className="mn-menu-label">{t('spaceSwitcher.unboundWorkspaces')}</div>
-              {unboundWorkspaces.map((ws) => (
-                <button
-                  key={ws.path}
-                  type="button"
-                  role="menuitem"
-                  className="mn-menu-item"
-                  title={ws.path}
-                  onClick={() => {
-                    setMenuOpen(false)
-                    onBindWorkspace(ws)
-                  }}
-                >
-                  <span className="mn-menu-icon">📁</span>
-                  <span className="mn-menu-item-label">{ws.name}</span>
-                  <span className="mn-menu-hint">{t('spaceSwitcher.bindAndOpen')}</span>
-                </button>
-              ))}
+              <div className="mn-portal-scroll-group">
+                {unboundWorkspaces.map((ws) => (
+                  <button
+                    key={ws.path}
+                    type="button"
+                    role="menuitem"
+                    className="mn-menu-item"
+                    title={ws.path}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onBindWorkspace(ws)
+                    }}
+                  >
+                    <span className="mn-menu-icon">📁</span>
+                    <span className="mn-menu-item-label">{ws.name}</span>
+                    <span className="mn-menu-hint">{t('spaceSwitcher.bindAndOpen')}</span>
+                  </button>
+                ))}
+              </div>
             </>
           )}
 
@@ -1072,14 +1075,6 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     }
   }
 
-  const handleCopyLink = (page: PageMeta) => {
-    const token = `[[${page.title || t('page.untitled')}]]`
-    void navigator.clipboard?.writeText(token).then(
-      () => showToast(t('page.copiedLink')),
-      () => showToast(t('common.error')),
-    )
-  }
-
   const handlePageSaved = useCallback((savedPage: PageBundle['page'], backlinks: BacklinkItem[]) => {
     setPages((prev) => {
       const exists = prev.some(p => p.id === savedPage.id)
@@ -1250,7 +1245,6 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     onMovePage: (id: string, targetSpaceId: string, targetParentId: string | null, sortOrder?: number) =>
       void handleMovePage(id, targetSpaceId, targetParentId, sortOrder),
     onToggleFavorite: (page: PageMeta) => void handleToggleFavorite(page),
-    onCopyLink: handleCopyLink,
     onDuplicatePage: (page: PageMeta) => void handleDuplicatePage(page),
     onTrashPage: (page: PageMeta) => void handleTrashPage(page),
   }
@@ -1294,23 +1288,15 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
             <header className="mn-topbar">
               <div className="mn-topbar-left">
                 {renderTopbarLeading(true)}
-                <nav className="mn-breadcrumbs" aria-label="Breadcrumb">
-                  {currentBundle.breadcrumbs.map((crumb, idx) => (
-                    <span key={crumb.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
-                      {idx > 0 && <span className="mn-crumb-sep">/</span>}
-                      <button
-                        type="button"
-                        className={`mn-crumb-btn${idx === currentBundle.breadcrumbs.length - 1 ? ' current' : ''}`}
-                        onClick={() => {
-                          if (crumb.id !== currentBundle.page.id) void openPage(crumb.id)
-                        }}
-                      >
-                        {crumb.icon && <span>{crumb.icon}</span>}
-                        <span>{crumb.id === currentBundle.page.id ? (currentBundle.page.title || t('db.untitled')) : (crumb.title || t('page.untitled'))}</span>
-                      </button>
-                    </span>
-                  ))}
-                </nav>
+                <BreadcrumbTrail
+                  t={t}
+                  breadcrumbs={currentBundle.breadcrumbs}
+                  allPages={pages}
+                  currentPageId={currentBundle.page.id}
+                  currentTitle={currentBundle.page.title || t('db.untitled')}
+                  onNavigatePage={id => void openPage(id)}
+                  onCreateSibling={(spaceId, parentId) => void handleCreatePage(spaceId, parentId)}
+                />
               </div>
               <div className="mn-topbar-right">
                 {topbarActions}
@@ -1387,7 +1373,6 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
             onNavigatePage={id => void openPage(id)}
             onCreateChildPage={(spaceId, parentId) => void handleCreatePage(spaceId, parentId)}
             onTrashPage={page => void handleTrashPage(page)}
-            onCopyLink={handleCopyLink}
             onPageSaved={handlePageSaved}
             onOpenRow={handleOpenRow}
             onOpenDatabasePage={id => void openPage(id)}
@@ -1471,7 +1456,6 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
                 onNavigatePage={(targetId) => handleOpenRow(targetId, 'full')}
                 onCreateChildPage={(spaceId, parentId) => void handleCreatePage(spaceId, parentId)}
                 onTrashPage={(page) => void handleTrashPage(page)}
-                onCopyLink={handleCopyLink}
                 onPageSaved={handlePageSaved}
                 onOpenRow={handleOpenRow}
                 onOpenDatabasePage={(dbPageId) => handleOpenRow(dbPageId, 'full')}

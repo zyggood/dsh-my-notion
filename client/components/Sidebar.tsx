@@ -34,7 +34,6 @@ interface SidebarProps {
   onCreateDatabase?: (spaceId: string, parentId: string | null, template: DatabaseTemplate) => void
   onMovePage: (id: string, targetSpaceId: string, targetParentId: string | null, sortOrder?: number) => void
   onToggleFavorite: (page: PageMeta) => void
-  onCopyLink: (page: PageMeta) => void
   onDuplicatePage: (page: PageMeta) => void
   onTrashPage: (page: PageMeta) => void
 }
@@ -47,7 +46,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     spaces, pages, activeWorkspaceHints, selectedPageId,
     onSelectPage, onOpenSearch, onOpenTrash,
     onCreateSpace, onEditSpace, onDeleteSpace,
-    onCreatePage, onCreateDatabase, onMovePage, onToggleFavorite, onCopyLink, onDuplicatePage, onTrashPage,
+    onCreatePage, onCreateDatabase, onMovePage, onToggleFavorite, onDuplicatePage, onTrashPage,
   } = props
 
   const matchedSpaceIds = useMemo(
@@ -528,18 +527,6 @@ export function Sidebar(props: SidebarProps): JSX.Element {
               >
                 <span className="mn-menu-icon">⧉</span>
                 <span>{t('page.duplicate')}</span>
-              </button>
-              <button
-                type="button"
-                className="mn-menu-item"
-                onClick={() => {
-                  const p = contextMenu.page
-                  setContextMenu(null)
-                  onCopyLink(p)
-                }}
-              >
-                <span className="mn-menu-icon">🔗</span>
-                <span>{t('page.copyLink')}</span>
               </button>
               <div className="mn-menu-sep" />
               <button

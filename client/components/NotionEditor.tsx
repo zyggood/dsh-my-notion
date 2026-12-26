@@ -75,6 +75,7 @@ import type {
   PageMeta,
   TFn,
 } from '../types'
+import { BreadcrumbTrail } from './BreadcrumbTrail'
 import { PROPERTY_TYPE_META, PropertyCell, generateId } from './PropertyCell'
 
 interface NotionEditorProps {
@@ -89,9 +90,8 @@ interface NotionEditorProps {
   dbRefreshKey?: number
   onExpandSidebar: () => void
   onNavigatePage: (pageId: string) => void
-  onCreateChildPage: (spaceId: string, parentId: string) => void
+  onCreateChildPage: (spaceId: string, parentId: string | null) => void
   onTrashPage: (page: PageMeta) => void
-  onCopyLink: (page: PageMeta) => void
   onPageSaved: (page: PageBundle['page'], backlinks: BacklinkItem[]) => void
   onOpenRow?: (pageId: string, mode: 'peek' | 'full') => void
   onOpenDatabasePage?: (pageId: string) => void
@@ -249,7 +249,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const {
     t, bundle, allPages, sidebarCollapsed, hideTopbar = false, topbarLeading = null, topbarExtra = null,
     availableDatabases, dbRefreshKey = 0,
-    onExpandSidebar, onNavigatePage, onCreateChildPage, onTrashPage, onCopyLink,
+    onExpandSidebar, onNavigatePage, onCreateChildPage, onTrashPage,
     onPageSaved, onOpenRow, onOpenDatabasePage, onDatabasesChanged, onRowPropsUpdated, onToast,
   } = props
 
@@ -975,6 +975,30 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     }
   }
 
+  const handleExportMarkdown = async () => {
+    setActionsMenuOpen(false)
+    await flushSave()
+    try {
+      const res = await notionApi.exportMarkdown(page.id)
+      const safeName = (res.title || title || 'untitled')
+        .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_')
+        .replace(/[. ]+$/, '')
+        .trim() || 'untitled'
+      const blob = new Blob([res.markdown], { type: 'text/markdown;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${safeName}.md`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      onToast(t('page.exportedMarkdown'))
+    } catch {
+      onToast(t('common.error'))
+    }
+  }
+
   const handleCoverUpload = async (file: File) => {
     try {
       const res = await notionApi.uploadImage(file, file.name)
@@ -1068,8 +1092,15 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
               »
             </button>
           )}
-          <nav className="mn-breadcrumbs" aria-label="Breadcrumb">
-            {bundle.databaseId && (
+          <BreadcrumbTrail
+            t={t}
+            breadcrumbs={breadcrumbs}
+            allPages={allPages}
+            currentPageId={page.id}
+            currentTitle={title || t('page.untitled')}
+            onNavigatePage={onNavigatePage}
+            onCreateSibling={onCreateChildPage}
+            leadingPrefix={bundle.databaseId ? (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
                 <button
                   type="button"
@@ -1079,27 +1110,12 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
                   }}
                 >
                   <span>{parentDb?.icon || '📊'}</span>
-                  <span>{parentDb?.title || bundle.databaseTitle || t('db.untitled')}</span>
+                  <span className="mn-crumb-label">{parentDb?.title || bundle.databaseTitle || t('db.untitled')}</span>
                 </button>
                 <span className="mn-crumb-sep">/</span>
               </span>
-            )}
-            {breadcrumbs.map((crumb, idx) => (
-              <span key={crumb.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
-                {idx > 0 && <span className="mn-crumb-sep">/</span>}
-                <button
-                  type="button"
-                  className={`mn-crumb-btn${idx === breadcrumbs.length - 1 ? ' current' : ''}`}
-                  onClick={() => {
-                    if (crumb.id !== page.id) onNavigatePage(crumb.id)
-                  }}
-                >
-                  {crumb.icon && <span>{crumb.icon}</span>}
-                  <span>{crumb.id === page.id ? (title || t('page.untitled')) : (crumb.title || t('page.untitled'))}</span>
-                </button>
-              </span>
-            ))}
-          </nav>
+            ) : null}
+          />
         </div>
 
         <div className="mn-topbar-right">
@@ -1157,6 +1173,10 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
                   <span className="mn-menu-icon">↓</span>
                   <span>{t('page.copyMarkdown')}</span>
                 </button>
+                <button type="button" className="mn-menu-item" onClick={() => void handleExportMarkdown()}>
+                  <span className="mn-menu-icon">⤓</span>
+                  <span>{t('page.exportMarkdown')}</span>
+                </button>
                 <button
                   type="button"
                   className="mn-menu-item"
@@ -1167,17 +1187,6 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
                 >
                   <span className="mn-menu-icon">+</span>
                   <span>{t('sidebar.addChild')}</span>
-                </button>
-                <button
-                  type="button"
-                  className="mn-menu-item"
-                  onClick={() => {
-                    setActionsMenuOpen(false)
-                    onCopyLink({ ...page, title })
-                  }}
-                >
-                  <span className="mn-menu-icon">🔗</span>
-                  <span>{t('page.copyLink')}</span>
                 </button>
                 <div className="mn-menu-sep" />
                 <button
