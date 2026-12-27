@@ -12,9 +12,34 @@ interface FolderPickerDialogProps {
   initialDir?: string
   allowCreate?: boolean
   rejectRoot?: boolean
+  selectionMode?: 'folder' | 'import'
   t: TFn
-  onSelect: (dirPath: string) => void
+  onSelect: (selectedPath: string) => void
   onClose: () => void
+}
+
+const IMPORT_EXTENSIONS = ['.md', '.markdown', '.zip']
+const IMPORT_FILE_RE = /\.(?:md|markdown|zip)$/i
+
+function initialDirForMode(raw: string | undefined, selectionMode: 'folder' | 'import'): string | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  if (selectionMode === 'import' && IMPORT_FILE_RE.test(trimmed)) {
+    const idx = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'))
+    if (idx > 0) {
+      const parent = trimmed.slice(0, idx)
+      return /^[A-Za-z]:$/.test(parent) ? `${parent}\\` : parent
+    }
+    if (idx === 0) return '/'
+  }
+  return trimmed
+}
+
+function formatBytes(bytes: number | undefined): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 interface BreadcrumbSegment {
@@ -56,16 +81,37 @@ function FolderSvg(): JSX.Element {
   )
 }
 
+function ZipSvg(): JSX.Element {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2.5" y="2" width="11" height="12" rx="1.6" />
+      <path d="M8 2v2M8 5.5v1M8 8v1M6.8 10.5h2.4v2H6.8z" />
+    </svg>
+  )
+}
+
+function DocSvg(): JSX.Element {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 2h5.2L12.5 5.3V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" />
+      <path d="M9 2v3.5h3.5M5.5 8.5h5M5.5 11h3.5" />
+    </svg>
+  )
+}
+
 export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element {
   const {
     title,
     initialDir,
     allowCreate = true,
     rejectRoot = false,
+    selectionMode = 'folder',
     t,
     onSelect,
     onClose,
   } = props
+
+  const isImportMode = selectionMode === 'import'
 
   const text = (key: string, fallback: string): string => {
     try {
@@ -82,6 +128,7 @@ export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element 
   const [shortcuts, setShortcuts] = useState<DirectoryShortcut[]>([])
   const [drives, setDrives] = useState<string[]>([])
   const [entries, setEntries] = useState<DirectoryEntry[]>([])
+  const [selectedFile, setSelectedFile] = useState<DirectoryEntry | null>(null)
   const [truncated, setTruncated] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
   const [filter, setFilter] = useState('')
@@ -98,13 +145,22 @@ export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element 
     const seq = ++reqSeqRef.current
     setLoading(true)
     setError(null)
-    const res = await notionApi.listDirectories({ dir: dir?.trim() || undefined, showHidden: hidden })
+    setSelectedFile(null)
+    const includeExtensions = isImportMode ? IMPORT_EXTENSIONS : undefined
+    const res = await notionApi.listDirectories({
+      dir: dir?.trim() || undefined,
+      showHidden: hidden,
+      ...(includeExtensions ? { includeExtensions } : {}),
+    })
     if (seq !== reqSeqRef.current) return
 
     if (!res.ok) {
       if (allowFallback && dir) {
         // Stale saved folder no longer exists; fall back gracefully to home directory.
-        const fallback = await notionApi.listDirectories({ showHidden: hidden })
+        const fallback = await notionApi.listDirectories({
+          showHidden: hidden,
+          ...(includeExtensions ? { includeExtensions } : {}),
+        })
         if (seq !== reqSeqRef.current) return
         if (fallback.ok) {
           setCurrentDir(fallback.value.currentDir)
@@ -133,11 +189,11 @@ export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element 
     setTruncated(res.value.truncated)
     setFilter('')
     setLoading(false)
-  }, [])
+  }, [isImportMode])
 
   useEffect(() => {
-    void loadDir(initialDir, showHidden, true)
-  }, [initialDir]) // eslint-disable-line react-hooks/exhaustive-deps
+    void loadDir(initialDirForMode(initialDir, selectionMode), showHidden, true)
+  }, [initialDir, selectionMode]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -192,7 +248,13 @@ export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element 
     void loadDir(res.value.path, showHidden, false)
   }
 
-  const rootBlocked = rejectRoot && isRoot
+  const rootBlocked = rejectRoot && isRoot && !selectedFile
+  const displayTarget = selectedFile ? selectedFile.path : currentDir
+  const selectLabel = selectedFile
+    ? text('port.pickerSelectFile', '选择此文件')
+    : isImportMode
+      ? text('port.pickerSelectFolder', '选择当前文件夹')
+      : text('port.pickerSelectCurrent', '选择此文件夹')
 
   return (
     <div
@@ -357,32 +419,67 @@ export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element 
           <div className="mn-fp-warn">{text('port.pickerRootBlocked', '不能直接选择磁盘根目录，请进入或新建一个子文件夹。')}</div>
         )}
 
-        <div className="mn-fp-list">
+        <div
+          className="mn-fp-list"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && selectedFile) setSelectedFile(null)
+          }}
+        >
           {loading ? (
             <div className="mn-fp-empty">{text('common.loading', '加载中…')}</div>
           ) : filteredEntries.length === 0 ? (
-            <div className="mn-fp-empty">{text('port.pickerEmpty', '此目录下没有子文件夹')}</div>
+            <div className="mn-fp-empty">
+              {isImportMode
+                ? text('port.pickerEmptyImport', '此目录下没有可导入的文件或子文件夹')
+                : text('port.pickerEmpty', '此目录下没有子文件夹')}
+            </div>
           ) : (
-            filteredEntries.map(entry => (
-              <button
-                key={entry.path}
-                type="button"
-                className="mn-fp-item"
-                onClick={() => void loadDir(entry.path, showHidden, false)}
-                title={entry.path}
-              >
-                <span className="mn-fp-item-icon"><FolderSvg /></span>
-                <span className="mn-fp-item-name">{entry.name}</span>
-              </button>
-            ))
+            filteredEntries.map(entry => {
+              const isFile = entry.kind === 'file'
+              const isSelected = isFile && selectedFile?.path === entry.path
+              const isZip = isFile && (entry.ext === '.zip' || /\.zip$/i.test(entry.name))
+              return (
+                <button
+                  key={entry.path}
+                  type="button"
+                  className={`mn-fp-item${isFile ? ' is-file' : ''}${isSelected ? ' is-selected' : ''}`}
+                  onClick={() => {
+                    if (isFile) {
+                      setSelectedFile(prev => (prev?.path === entry.path ? null : entry))
+                    } else {
+                      void loadDir(entry.path, showHidden, false)
+                    }
+                  }}
+                  onDoubleClick={(e) => {
+                    if (isFile) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      onSelect(entry.path)
+                    }
+                  }}
+                  title={entry.path}
+                >
+                  <span className={`mn-fp-item-icon${isZip ? ' is-zip' : ''}`}>
+                    {isFile ? (isZip ? <ZipSvg /> : <DocSvg />) : <FolderSvg />}
+                  </span>
+                  <span className="mn-fp-item-name">{entry.name}</span>
+                  {isFile && (
+                    <span className="mn-fp-item-meta">
+                      {isZip ? 'ZIP' : 'MD'}
+                      {typeof entry.size === 'number' ? ` · ${formatBytes(entry.size)}` : ''}
+                    </span>
+                  )}
+                </button>
+              )
+            })
           )}
           {truncated && (
-            <div className="mn-fp-truncated">仅显示前 500 个文件夹，可使用上方筛选缩小范围。</div>
+            <div className="mn-fp-truncated">仅显示前 500 项，可使用上方筛选缩小范围。</div>
           )}
         </div>
 
         <div className="mn-fp-foot">
-          <div className="mn-fp-current" title={currentDir}>{currentDir}</div>
+          <div className="mn-fp-current" title={displayTarget}>{displayTarget}</div>
           <div className="mn-fp-foot-actions">
             <button type="button" className="mn-port-secondary" onClick={onClose}>
               {text('common.cancel', '取消')}
@@ -390,14 +487,14 @@ export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element 
             <button
               type="button"
               className="mn-port-primary"
-              disabled={loading || !currentDir || rootBlocked}
+              disabled={loading || !displayTarget || rootBlocked}
               onClick={(e) => {
                 e.preventDefault()
                 e.stopPropagation()
-                onSelect(currentDir)
+                onSelect(displayTarget)
               }}
             >
-              {text('port.pickerSelectCurrent', '选择此文件夹')}
+              {selectLabel}
             </button>
           </div>
         </div>
@@ -624,15 +721,31 @@ export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element 
         .mn-fp-item:hover {
           background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.06));
         }
+        .mn-fp-item.is-selected {
+          background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 12%, transparent);
+          box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 45%, transparent);
+          font-weight: 600;
+        }
         .mn-fp-item-icon {
           flex-shrink: 0;
           display: inline-flex;
           color: var(--dsw-alias-label-tertiary, #81858c);
         }
+        .mn-fp-item.is-selected .mn-fp-item-icon {
+          color: var(--dsw-alias-state-business-primary, #4f46e5);
+        }
         .mn-fp-item-name {
+          flex: 1;
           min-width: 0;
           overflow: hidden;
           text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .mn-fp-item-meta {
+          flex-shrink: 0;
+          font-size: 11px;
+          font-weight: 500;
+          opacity: 0.56;
           white-space: nowrap;
         }
         .mn-fp-empty,

@@ -20,6 +20,7 @@ import { createBackup, inspectBackup, validateBackupIntegrity } from '../lib/bac
 import { exportToFolder, sanitizeSegment, syncMirror } from '../lib/export-mirror.js'
 import { importMarkdownFolder, markdownToDoc, parseFrontmatter } from '../lib/import-markdown.js'
 import { createNotionStore } from '../lib/store.js'
+import { createZipBuffer, readZipBuffer } from '../lib/zip.js'
 
 let tmpRoot
 let store
@@ -182,20 +183,27 @@ describe('exportToFolder', () => {
       pageId: parent.id,
       targetDir,
       includeAssets: true,
+      format: 'folder',
     })
 
     assert.equal(result.ok, true)
+    assert.equal(result.value.format, 'folder')
     assert.equal(result.value.pagesExported, 2)
     assert.equal(result.value.databasesExported, 0)
     assert.equal(result.value.assetsCopied, 1)
     assert.equal(result.value.filesWritten, 3)
-    assert.deepEqual(walkFiles(targetDir), [
+    const bundleDir = result.value.outputPath
+    assert.equal(path.dirname(bundleDir), targetDir)
+    assert.equal(path.basename(bundleDir), 'Parent Notes draft')
+    // No loose files spilled directly into targetDir.
+    assert.deepEqual(readdirSync(targetDir), ['Parent Notes draft'])
+    assert.deepEqual(walkFiles(bundleDir), [
       `Parent Notes draft.md`,
       `Parent Notes draft/Child Page.md`,
       `assets/${assetId}`,
     ].sort())
 
-    const parentMarkdown = readFileSync(path.join(targetDir, 'Parent Notes draft.md'), 'utf8')
+    const parentMarkdown = readFileSync(path.join(bundleDir, 'Parent Notes draft.md'), 'utf8')
     const parsed = parseFrontmatter(parentMarkdown)
     assert.equal(parsed.meta.id, parent.id)
     assert.equal(parsed.meta.title, 'Parent: "Notes" <draft>')
@@ -209,11 +217,41 @@ describe('exportToFolder', () => {
     assert.ok(parsed.body.includes(`[asset](assets/${assetId})`))
     assert.equal(parsed.body.includes('/api/dsh-my-notion/asset'), false)
 
-    const childMarkdown = readFileSync(path.join(targetDir, 'Parent Notes draft', 'Child Page.md'), 'utf8')
+    const childMarkdown = readFileSync(path.join(bundleDir, 'Parent Notes draft', 'Child Page.md'), 'utf8')
     assert.ok(childMarkdown.includes(`assets/${assetId}`) === false)
     assert.ok(childMarkdown.includes('Child body'))
-    assert.deepEqual(readFileSync(path.join(targetDir, 'assets', assetId)), png)
+    assert.deepEqual(readFileSync(path.join(bundleDir, 'assets', assetId)), png)
     assert.equal(store.getPageRaw(child.id).parentId, parent.id)
+
+    // Default format is ZIP: single self-contained archive inside targetDir.
+    const zipTargetDir = path.join(tmpRoot, 'single-page-zip-export')
+    const zipRes = exportToFolder(store, {
+      scope: 'page',
+      pageId: parent.id,
+      targetDir: zipTargetDir,
+      includeAssets: true,
+    })
+    assert.equal(zipRes.ok, true)
+    assert.equal(zipRes.value.format, 'zip')
+    assert.equal(path.basename(zipRes.value.outputPath), 'Parent Notes draft.zip')
+    assert.ok(zipRes.value.bundleBytes > 0)
+    assert.deepEqual(readdirSync(zipTargetDir), ['Parent Notes draft.zip'])
+    const parsedZip = readZipBuffer(readFileSync(zipRes.value.outputPath))
+    assert.equal(parsedZip.ok, true)
+    assert.deepEqual(
+      parsedZip.value.entries.map(e => e.path).sort(),
+      ['Parent Notes draft.md', 'Parent Notes draft/Child Page.md', `assets/${assetId}`].sort(),
+    )
+
+    // Second export to the same directory deduplicates with (2) suffix.
+    const zipRes2 = exportToFolder(store, {
+      scope: 'page',
+      pageId: parent.id,
+      targetDir: zipTargetDir,
+      includeAssets: true,
+    })
+    assert.equal(zipRes2.ok, true)
+    assert.equal(path.basename(zipRes2.value.outputPath), 'Parent Notes draft (2).zip')
   })
 
   it('exports a space and all spaces with nested folder hierarchy', () => {
@@ -236,10 +274,11 @@ describe('exportToFolder', () => {
       spaceId: work.id,
       targetDir: spaceDir,
       includeAssets: false,
+      format: 'folder',
     })
     assert.equal(spaceResult.ok, true)
     assert.equal(spaceResult.value.pagesExported, 2)
-    assert.deepEqual(walkFiles(spaceDir), [
+    assert.deepEqual(walkFiles(spaceResult.value.outputPath), [
       'Project.md',
       'Project/Design.md',
     ])
@@ -249,10 +288,11 @@ describe('exportToFolder', () => {
       scope: 'all',
       targetDir: allDir,
       includeAssets: false,
+      format: 'folder',
     })
     assert.equal(allResult.ok, true)
     assert.equal(allResult.value.pagesExported, 3)
-    const allFiles = walkFiles(allDir)
+    const allFiles = walkFiles(allResult.value.outputPath)
     assert.ok(allFiles.includes('Work Space/Project.md'))
     assert.ok(allFiles.includes('Work Space/Project/Design.md'))
     assert.ok(allFiles.includes('Personal/Welcome to My Notion.md'))
@@ -270,16 +310,17 @@ describe('exportToFolder', () => {
       spaceId: space.id,
       targetDir,
       includeAssets: false,
+      format: 'folder',
     })
     assert.equal(result.ok, true)
-    assert.deepEqual(walkFiles(targetDir), [
+    assert.deepEqual(walkFiles(result.value.outputPath), [
       'Duplicate Page (2).md',
       'Duplicate Page (3).md',
       'Duplicate Page.md',
     ])
-    assert.ok(readFileSync(path.join(targetDir, 'Duplicate Page.md'), 'utf8').includes('one'))
-    assert.ok(readFileSync(path.join(targetDir, 'Duplicate Page (2).md'), 'utf8').includes('two'))
-    assert.ok(readFileSync(path.join(targetDir, 'Duplicate Page (3).md'), 'utf8').includes('three'))
+    assert.ok(readFileSync(path.join(result.value.outputPath, 'Duplicate Page.md'), 'utf8').includes('one'))
+    assert.ok(readFileSync(path.join(result.value.outputPath, 'Duplicate Page (2).md'), 'utf8').includes('two'))
+    assert.ok(readFileSync(path.join(result.value.outputPath, 'Duplicate Page (3).md'), 'utf8').includes('three'))
   })
 
   it('exports a database page as Markdown plus an RFC 4180 CSV sibling', () => {
@@ -309,16 +350,17 @@ describe('exportToFolder', () => {
       spaceId: space.id,
       targetDir,
       includeAssets: false,
+      format: 'folder',
     })
     assert.equal(result.ok, true)
     assert.equal(result.value.databasesExported, 1)
-    assert.ok(walkFiles(targetDir).includes('CSV Database.md'))
-    assert.ok(walkFiles(targetDir).includes('CSV Database.csv'))
+    assert.ok(walkFiles(result.value.outputPath).includes('CSV Database.md'))
+    assert.ok(walkFiles(result.value.outputPath).includes('CSV Database.csv'))
 
-    const markdown = readFileSync(path.join(targetDir, 'CSV Database.md'), 'utf8')
+    const markdown = readFileSync(path.join(result.value.outputPath, 'CSV Database.md'), 'utf8')
     assert.equal(parseFrontmatter(markdown).meta.title, 'CSV Database')
 
-    const csvText = readFileSync(path.join(targetDir, 'CSV Database.csv'), 'utf8')
+    const csvText = readFileSync(path.join(result.value.outputPath, 'CSV Database.csv'), 'utf8')
     assert.ok(csvText.includes('"Comma, ""quote""\nline"'))
     assert.ok(csvText.includes('"alpha, ""beta""\nline"'))
     const rows = parseCsv(csvText)
@@ -717,6 +759,127 @@ describe('importMarkdownFolder', () => {
     })
     assert.equal(noSpace.ok, false)
     assert.equal(noSpace.error.code, 'space-not-found')
+  })
+
+  it('roundtrips Export ZIP -> Import ZIP and Export Folder -> Import Folder without duplicate parents', () => {
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 42, 43, 44])
+    const saved = store.saveAsset(png, 'image/png')
+    assert.equal(saved.ok, true)
+    const srcSpace = store.createSpace({ name: 'Roundtrip Src', icon: '🔁' })
+    const parent = store.createPage({
+      spaceId: srcSpace.id,
+      title: 'Parent Doc',
+      contentJson: makeDoc([
+        { type: 'paragraph', content: [{ type: 'text', text: 'Parent intro' }] },
+        { type: 'image', attrs: { src: `/api/dsh-my-notion/asset?id=${saved.value.assetId}`, alt: 'pic' } },
+      ]),
+    })
+    store.createPage({
+      spaceId: srcSpace.id,
+      parentId: parent.id,
+      title: 'Child Doc',
+      contentJson: textDoc('Child content'),
+    })
+
+    const outDir = path.join(tmpRoot, 'rt-out')
+    const zipExport = exportToFolder(store, { scope: 'page', pageId: parent.id, targetDir: outDir, includeAssets: true, format: 'zip' })
+    assert.equal(zipExport.ok, true)
+
+    const zipTarget = store.createSpace({ name: 'RT Zip Target', icon: '📦' })
+    const zipImport = importMarkdownFolder(store, { spaceId: zipTarget.id, sourcePath: zipExport.value.outputPath })
+    assert.equal(zipImport.ok, true)
+    assert.equal(zipImport.value.sourceKind, 'zip')
+    assert.equal(zipImport.value.importedPages, 2)
+    assert.equal(zipImport.value.assetsImported, 1)
+
+    const zipPages = store.listPagesMeta({ spaceId: zipTarget.id })
+    assert.equal(zipPages.length, 2)
+    const zp = zipPages.find(p => p.title === 'Parent Doc')
+    const zc = zipPages.find(p => p.title === 'Child Doc')
+    assert.ok(zp && zc)
+    assert.equal(zp.parentId, null)
+    assert.equal(zc.parentId, zp.id)
+    const zpImgs = findAll(store.getPageRaw(zp.id).contentJson.content, n => n.type === 'image')
+    assert.equal(zpImgs.length, 1)
+    assert.match(zpImgs[0].attrs.src, /^\/api\/dsh-my-notion\/asset\?id=/)
+
+    const folderExport = exportToFolder(store, { scope: 'page', pageId: parent.id, targetDir: outDir, includeAssets: true, format: 'folder' })
+    assert.equal(folderExport.ok, true)
+    const folderTarget = store.createSpace({ name: 'RT Folder Target', icon: '📁' })
+    const folderImport = importMarkdownFolder(store, { spaceId: folderTarget.id, sourcePath: folderExport.value.outputPath })
+    assert.equal(folderImport.ok, true)
+    assert.equal(folderImport.value.sourceKind, 'folder')
+    assert.equal(folderImport.value.importedPages, 2)
+    const fPages = store.listPagesMeta({ spaceId: folderTarget.id })
+    assert.equal(fPages.length, 2)
+    assert.equal(fPages.find(p => p.title === 'Child Doc').parentId, fPages.find(p => p.title === 'Parent Doc').id)
+  })
+
+  it('imports a single .md file with relative local image', () => {
+    const dir = path.join(tmpRoot, 'single-md')
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 7, 8, 9])
+    writeBytes(path.join(dir, 'hero.png'), png)
+    const mdFile = path.join(dir, 'Standalone Note.md')
+    writeText(mdFile, 'Some body\n\n![hero](hero.png)\n')
+
+    const space = store.createSpace({ name: 'Single File', icon: '📄' })
+    const result = importMarkdownFolder(store, { spaceId: space.id, sourcePath: mdFile })
+    assert.equal(result.ok, true)
+    assert.equal(result.value.sourceKind, 'file')
+    assert.equal(result.value.importedPages, 1)
+    assert.equal(result.value.assetsImported, 1)
+
+    const pages = store.listPagesMeta({ spaceId: space.id })
+    assert.equal(pages.length, 1)
+    assert.equal(pages[0].title, 'Standalone Note')
+    const imgs = findAll(store.getPageRaw(pages[0].id).contentJson.content, n => n.type === 'image')
+    assert.equal(imgs.length, 1)
+    assert.match(imgs[0].attrs.src, /^\/api\/dsh-my-notion\/asset\?id=/)
+  })
+
+  it('imports a Notion-style nested ZIP, unwraps Export wrapper, strips UUIDs, and skips asset-only folders', () => {
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 11, 22, 33])
+    const uuid1 = '0123456789abcdef0123456789abcdef'
+    const uuid2 = 'fedcba9876543210fedcba9876543210'
+    const innerZip = createZipBuffer([
+      {
+        name: `Export-11112222-3333-4444-5555-666677778888/Project Plan ${uuid1}.md`,
+        data: Buffer.from(`Plan text\n\n![shot](Project%20Plan%20${uuid1}/shot.png)\n`, 'utf8'),
+      },
+      {
+        name: `Export-11112222-3333-4444-5555-666677778888/Project Plan ${uuid1}/shot.png`,
+        data: png,
+      },
+      {
+        name: `Export-11112222-3333-4444-5555-666677778888/Project Plan ${uuid1}/Sub Task ${uuid2}.md`,
+        data: Buffer.from('Sub task detail\n', 'utf8'),
+      },
+      {
+        name: `Export-11112222-3333-4444-5555-666677778888/MediaOnlyFolder/only.png`,
+        data: png,
+      },
+    ])
+    const outerZip = createZipBuffer([
+      { name: 'Export-11112222-3333-4444-5555-666677778888-Part-1.zip', data: innerZip },
+    ])
+    const zipPath = path.join(tmpRoot, 'notion-export.zip')
+    writeBytes(zipPath, outerZip)
+
+    const space = store.createSpace({ name: 'Notion Import', icon: '📥' })
+    const result = importMarkdownFolder(store, { spaceId: space.id, sourcePath: zipPath })
+    assert.equal(result.ok, true)
+    assert.equal(result.value.sourceKind, 'zip')
+    assert.equal(result.value.importedPages, 2)
+    assert.equal(result.value.assetsImported, 1)
+
+    const pages = store.listPagesMeta({ spaceId: space.id })
+    const plan = pages.find(p => p.title === 'Project Plan')
+    const sub = pages.find(p => p.title === 'Sub Task')
+    assert.ok(plan, 'expected stripped title Project Plan')
+    assert.ok(sub, 'expected stripped title Sub Task')
+    assert.equal(plan.parentId, null)
+    assert.equal(sub.parentId, plan.id)
+    assert.equal(pages.some(p => p.title === 'MediaOnlyFolder'), false)
   })
 })
 

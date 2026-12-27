@@ -146,8 +146,22 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     })
     assert.equal(exported.res.status, 200)
     assert.equal(exported.json.ok, true)
+    assert.equal(exported.json.value.format, 'zip')
     assert.equal(exported.json.value.pagesExported, 1)
-    assert.equal(existsSync(path.join(exportDir, 'Portable Page.md')), true)
+    assert.equal(existsSync(exported.json.value.outputPath), true)
+    assert.equal(exported.json.value.outputPath.endsWith('.zip'), true)
+
+    const exportedFolder = await post(ROUTES.portabilityExport, {
+      scope: 'space',
+      spaceId: space.id,
+      targetDir: exportDir,
+      includeAssets: false,
+      format: 'folder',
+    })
+    assert.equal(exportedFolder.res.status, 200)
+    assert.equal(exportedFolder.json.ok, true)
+    assert.equal(exportedFolder.json.value.format, 'folder')
+    assert.equal(existsSync(path.join(exportedFolder.json.value.outputPath, 'Portable Page.md')), true)
 
     const mirrorDir = mkdtempSync(path.join(tmpDir, 'mirror-'))
     const mirrorOptions = {
@@ -177,6 +191,24 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     assert.equal(imported.json.value.importedPages, 1)
     const titles = store.listPagesMeta({ spaceId: space.id }).map(item => item.title)
     assert.ok(titles.includes('Imported Note'))
+
+    const importedZip = await post(ROUTES.portabilityImport, {
+      spaceId: space.id,
+      sourcePath: exported.json.value.outputPath,
+    })
+    assert.equal(importedZip.json.ok, true)
+    assert.equal(importedZip.json.value.sourceKind, 'zip')
+    assert.equal(importedZip.json.value.importedPages, 1)
+
+    const singleMdPath = path.join(sourceDir, 'Single Route Note.md')
+    writeFileSync(singleMdPath, '# Single Route Note\n\nSingle file import.\n', 'utf8')
+    const importedSingle = await post(ROUTES.portabilityImport, {
+      spaceId: space.id,
+      sourcePath: singleMdPath,
+    })
+    assert.equal(importedSingle.json.ok, true)
+    assert.equal(importedSingle.json.value.sourceKind, 'file')
+    assert.equal(importedSingle.json.value.importedPages, 1)
 
     const missingSpace = await post(ROUTES.portabilityImport, {
       spaceId: 'sp_missing',
@@ -248,12 +280,25 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     mkdirSync(subA, { recursive: true })
     mkdirSync(hiddenDir, { recursive: true })
     writeFileSync(path.join(browseRoot, 'ignore-me.txt'), 'file', 'utf8')
+    writeFileSync(path.join(browseRoot, 'notes.md'), '# Notes', 'utf8')
+    writeFileSync(path.join(browseRoot, 'archive.zip'), 'zip', 'utf8')
 
     const list1 = await post(ROUTES.fsListDirs, { dir: browseRoot })
     assert.equal(list1.res.status, 200)
     assert.equal(list1.json.ok, true)
     assert.deepEqual(list1.json.value.entries.map(e => e.name), ['alpha'])
     assert.equal(list1.json.value.isRoot, false)
+
+    const listImport = await post(ROUTES.fsListDirs, { dir: browseRoot, includeExtensions: ['.md', '.zip'] })
+    assert.equal(listImport.res.status, 200)
+    assert.deepEqual(
+      listImport.json.value.entries.map(e => ({ name: e.name, kind: e.kind })),
+      [
+        { name: 'alpha', kind: 'dir' },
+        { name: 'archive.zip', kind: 'file' },
+        { name: 'notes.md', kind: 'file' },
+      ],
+    )
 
     const listHidden = await post(ROUTES.fsListDirs, { dir: browseRoot, showHidden: true })
     assert.deepEqual(listHidden.json.value.entries.map(e => e.name), ['.hidden', 'alpha'])

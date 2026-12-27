@@ -16,7 +16,10 @@ export type ApiEnvelope<T> =
   | { ok: false; error: { code: string; message: string } }
 
 export interface ExportFolderResult {
+  format: 'zip' | 'folder'
   targetDir: string
+  outputPath: string
+  bundleBytes?: number
   filesWritten: number
   assetsCopied: number
   pagesExported: number
@@ -32,6 +35,7 @@ export interface SyncMirrorResult {
 }
 
 export interface ImportMarkdownResult {
+  sourceKind?: 'file' | 'folder' | 'zip'
   importedPages: number
   assetsImported: number
   skipped: number
@@ -59,6 +63,9 @@ export interface DirectoryShortcut {
 export interface DirectoryEntry {
   name: string
   path: string
+  kind?: 'dir' | 'file'
+  ext?: string
+  size?: number
 }
 
 export interface ListDirectoriesResult {
@@ -236,6 +243,7 @@ export const notionApi = {
     spaceId?: string | null
     targetDir: string
     includeAssets?: boolean
+    format?: 'zip' | 'folder'
   }) {
     return postEnvelope<ExportFolderResult>('/api/dsh-my-notion/portability/export', input)
   },
@@ -250,7 +258,7 @@ export const notionApi = {
     return postEnvelope<SyncMirrorResult>('/api/dsh-my-notion/portability/mirror', input)
   },
 
-  importMarkdown(input: { spaceId: string; parentId?: string | null; sourceDir: string }) {
+  importMarkdown(input: { spaceId: string; parentId?: string | null; sourcePath?: string; sourceDir?: string }) {
     return postEnvelope<ImportMarkdownResult>('/api/dsh-my-notion/portability/import', input)
   },
 
@@ -258,7 +266,7 @@ export const notionApi = {
     return postEnvelope<CreateBackupResult>('/api/dsh-my-notion/portability/backup', input)
   },
 
-  listDirectories(input: { dir?: string; showHidden?: boolean } = {}) {
+  listDirectories(input: { dir?: string; showHidden?: boolean; includeExtensions?: string[] } = {}) {
     return postEnvelope<ListDirectoriesResult>('/api/dsh-my-notion/fs/list-dirs', input)
   },
 

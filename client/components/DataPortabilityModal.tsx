@@ -9,8 +9,34 @@ import { FolderPickerDialog } from './FolderPickerDialog'
 
 type PortabilityTab = 'export' | 'mirror' | 'import' | 'backup'
 type ExportScope = 'page' | 'space' | 'all'
+type ExportFormat = 'zip' | 'folder'
 
 const STORAGE_DIR_PREFIX = 'dsh-my-notion.portability.dir.'
+const STORAGE_EXPORT_FORMAT = 'dsh-my-notion.portability.exportFormat'
+
+function readSavedExportFormat(): ExportFormat {
+  try {
+    if (typeof localStorage === 'undefined') return 'zip'
+    return localStorage.getItem(STORAGE_EXPORT_FORMAT) === 'folder' ? 'folder' : 'zip'
+  } catch {
+    return 'zip'
+  }
+}
+
+function writeSavedExportFormat(format: ExportFormat): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(STORAGE_EXPORT_FORMAT, format)
+  } catch {
+    // Ignore storage quota/access errors.
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 function readSavedDir(tab: PortabilityTab): string {
   try {
@@ -88,6 +114,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
 
   const [tab, setTab] = useState<PortabilityTab>('export')
   const [scope, setScope] = useState<ExportScope>(activePageId ? 'page' : activeSpaceId ? 'space' : 'all')
+  const [exportFormat, setExportFormat] = useState<ExportFormat>(() => readSavedExportFormat())
   const [importSpaceId, setImportSpaceId] = useState(activeSpaceId ?? spaces[0]?.id ?? '')
   const [dirByTab, setDirByTab] = useState<Record<PortabilityTab, string>>(() => ({
     export: readSavedDir('export'),
@@ -154,7 +181,11 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
       lines.push(text('port.databasesExported', 'Databases') + `: ${Number(value.databasesExported ?? 0)}`)
       lines.push(text('port.assetsCopied', 'Assets') + `: ${Number(value.assetsCopied ?? 0)}`)
       lines.push(text('port.filesWritten', 'Files written') + `: ${Number(value.filesWritten ?? 0)}`)
-      if (value.targetDir) lines.push(String(value.targetDir))
+      if (value.format === 'zip' && typeof value.bundleBytes === 'number') {
+        lines.push(text('port.bundleSize', 'Archive size') + `: ${formatBytes(value.bundleBytes)}`)
+      }
+      if (value.outputPath) lines.push(String(value.outputPath))
+      else if (value.targetDir) lines.push(String(value.targetDir))
     } else if (activeTab === 'mirror' && value) {
       lines.push(text('port.mirrorWritten', 'Written') + `: ${Number(value.written ?? 0)}`)
       lines.push(text('port.mirrorUnchanged', 'Unchanged') + `: ${Number(value.unchanged ?? 0)}`)
@@ -187,6 +218,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
           ...(scope === 'space' ? { spaceId: activeSpaceId } : {}),
           targetDir: currentDir.trim(),
           includeAssets,
+          format: exportFormat,
         })
       } else if (tab === 'mirror') {
         response = await onSyncMirror({
@@ -199,7 +231,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
       } else if (tab === 'import') {
         response = await onImportMarkdown({
           spaceId: importSpaceId,
-          sourceDir: currentDir.trim(),
+          sourcePath: currentDir.trim(),
         })
       } else {
         response = await onCreateBackup({ targetDir: currentDir.trim() })
@@ -242,7 +274,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     if (busy) return text('port.working', '处理中…')
     if (tab === 'export') return text('port.exportAction', '开始导出')
     if (tab === 'mirror') return text('port.mirrorAction', '同步镜像')
-    if (tab === 'import') return text('port.importAction', '导入文件夹')
+    if (tab === 'import') return text('port.importAction', '开始导入')
     return text('port.backupAction', '创建备份')
   }
 
@@ -354,6 +386,38 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
             </section>
           )}
 
+          {tab === 'export' && (
+            <section className="mn-port-section">
+              <label className="mn-port-label">{text('port.exportFormat', '导出格式')}</label>
+              <div className="mn-port-scopes">
+                <button
+                  type="button"
+                  className={`mn-port-scope${exportFormat === 'zip' ? ' mn-port-scope-active' : ''}`}
+                  disabled={busy}
+                  onClick={() => {
+                    setExportFormat('zip')
+                    writeSavedExportFormat('zip')
+                    setResult(null)
+                  }}
+                >
+                  {text('port.formatZip', 'ZIP 压缩包（推荐）')}
+                </button>
+                <button
+                  type="button"
+                  className={`mn-port-scope${exportFormat === 'folder' ? ' mn-port-scope-active' : ''}`}
+                  disabled={busy}
+                  onClick={() => {
+                    setExportFormat('folder')
+                    writeSavedExportFormat('folder')
+                    setResult(null)
+                  }}
+                >
+                  {text('port.formatFolder', '独立文件夹')}
+                </button>
+              </div>
+            </section>
+          )}
+
           {tab === 'import' && (
             <section className="mn-port-section">
               <label className="mn-port-label" htmlFor="mn-port-import-space">
@@ -381,7 +445,9 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
 
           <section className="mn-port-section">
             <label className="mn-port-label" htmlFor="mn-port-dir-input">
-              {tab === 'import' ? text('port.sourceDir', 'Markdown 文件夹') : text('port.targetDir', '目标文件夹')}
+              {tab === 'import'
+                ? text('port.sourceAny', 'Markdown 来源（文件 / 文件夹 / ZIP）')
+                : text('port.targetDir', '目标文件夹')}
             </label>
             <div className="mn-port-dir-row">
               <button
@@ -391,7 +457,11 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
                 onClick={() => setPickerOpen(true)}
               >
                 <span aria-hidden="true">📁</span>
-                <span>{text('port.chooseFolder', '选择文件夹')}</span>
+                <span>
+                  {tab === 'import'
+                    ? text('port.chooseSource', '选择文件或文件夹')
+                    : text('port.chooseFolder', '选择文件夹')}
+                </span>
               </button>
               <input
                 id="mn-port-dir-input"
@@ -401,7 +471,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
                 onChange={event => setCurrentDir(event.target.value)}
                 placeholder={
                   tab === 'import'
-                    ? text('port.sourceDirPlaceholder', '点击左侧「选择文件夹」或粘贴路径')
+                    ? text('port.sourceAnyPlaceholder', '选择 .md 文件、.zip 压缩包或文件夹，或粘贴路径')
                     : text('port.targetDirPlaceholder', '点击左侧「选择文件夹」或粘贴路径')
                 }
                 disabled={busy}
@@ -418,6 +488,20 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
               )}
             </div>
           </section>
+
+          {tab === 'export' && (
+            <div className="mn-port-hint">
+              {exportFormat === 'zip'
+                ? text('port.exportHintZip', '在目标目录下生成单个 .zip 压缩包，内含 Markdown、数据库 CSV 与图片资源，便于分享与重新导入。')
+                : text('port.exportHintFolder', '在目标目录下自动创建独立同名子文件夹，不会把散落的文件直接放到目标目录中。')}
+            </div>
+          )}
+
+          {tab === 'import' && (
+            <div className="mn-port-hint">
+              {text('port.importHint', '支持单个 .md 文件、本地文件夹及 .zip 压缩包（兼容 Notion 导出包，自动还原父子页面与本地图片）。')}
+            </div>
+          )}
 
           {(tab === 'export' || tab === 'mirror') && (
             <label className="mn-port-check">
@@ -499,12 +583,13 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
         <FolderPickerDialog
           title={
             tab === 'import'
-              ? text('port.pickerTitleSource', '选择 Markdown 文件夹')
+              ? text('port.pickerTitleImport', '选择 Markdown 文件、ZIP 或文件夹')
               : text('port.pickerTitleTarget', '选择目标文件夹')
           }
           initialDir={currentDir || undefined}
           allowCreate={tab !== 'import'}
           rejectRoot={tab !== 'import'}
+          selectionMode={tab === 'import' ? 'import' : 'folder'}
           t={t}
           onSelect={(selectedPath) => {
             pickerClosedAtRef.current = Date.now()
