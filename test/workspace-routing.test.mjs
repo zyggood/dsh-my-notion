@@ -5,7 +5,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import { listDshWorkspaces } from '../lib/index.js'
+import { listDshWorkspaces, readDshWorkspaces } from '../lib/index.js'
 import { createChunkReader, createRouteDefs, ROUTES } from '../lib/routes.js'
 import { createNotionService } from '../lib/service.js'
 import { createNotionStore } from '../lib/store.js'
@@ -120,6 +120,59 @@ describe('Route A workspace routing & backward compatibility', () => {
       get: (name) => name === 'workspaceRegistry' ? { list: () => [] } : undefined,
     }, wsFile)
     assert.equal(emptyLive.length, 2)
+  })
+
+  it('supports DSH 0.4.0 workspaceRegistry environments.mainDirectory() and workspace.json v3', () => {
+    const v3File = path.join(tmpDir, 'workspace-v3.json')
+    writeFileSync(v3File, JSON.stringify({
+      unit: { name: 'workspace', version: 3 },
+      global: {
+        initialized: true,
+        workspaceIds: ['ws-b', 'ws-a'],
+      },
+      tables: {
+        workspaces: {
+          'ws-a': {
+            title: 'Alpha',
+            defaultEnvironmentId: 'env-a',
+            sessionIds: [],
+          },
+          'ws-b': {
+            title: 'Beta',
+            defaultEnvironmentId: 'env-b',
+            sessionIds: [],
+          },
+        },
+        environments: {
+          'env-a': { resources: [{ kind: 'dir', path: '/repos/alpha' }] },
+          'env-b': { resources: [{ kind: 'dir', path: '/repos/beta' }, { kind: 'dir', path: '/repos/beta-extra' }] },
+        },
+      },
+    }), 'utf8')
+
+    // v3 file parsing respects global.workspaceIds order, titles, ids, and main dir.
+    assert.deepEqual(readDshWorkspaces(v3File), [
+      { id: 'ws-b', path: '/repos/beta', name: 'Beta' },
+      { id: 'ws-a', path: '/repos/alpha', name: 'Alpha' },
+    ])
+    assert.deepEqual(listDshWorkspaces({ get: () => undefined }, v3File), [
+      { id: 'ws-b', path: '/repos/beta', name: 'Beta' },
+      { id: 'ws-a', path: '/repos/alpha', name: 'Alpha' },
+    ])
+
+    // Live DSH 0.4.0 registry without Workspace.path uses environments.mainDirectory().
+    const envDirs = new Map([['env-1', '/live/v4-repo']])
+    const liveV4 = listDshWorkspaces({
+      get: (name) => name === 'workspaceRegistry'
+        ? {
+            list: () => [{ id: 'w-v4', title: 'Live V4', defaultEnvironmentId: 'env-1' }],
+            environments: {
+              mainDirectory: (envId) => envDirs.get(envId),
+            },
+          }
+        : undefined,
+    }, v3File)
+    assert.deepEqual(liveV4, [{ id: 'w-v4', path: '/live/v4-repo', name: 'Live V4' }])
   })
 
   it('store.js opens an existing SQLite DB with populated session_id column without errors', () => {

@@ -14,6 +14,7 @@ describe('DSH plugin manifest, metadata, and bundle safety', () => {
     assert.equal(pkg.icon, 'icon.svg')
     assert.ok(pkg.engines?.node)
     assert.ok(pkg.engines?.dsh?.includes('0.3.0-rc.4'))
+    assert.ok(pkg.engines?.dsh?.includes('0.4.0-alpha.1'))
     assert.equal(pkg.exports['.'], './lib/index.js')
     assert.equal(pkg.exports['./client'], './lib/client.js')
     assert.equal(pkg.exports['./icon'], './icon.svg')
