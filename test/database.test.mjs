@@ -237,11 +237,30 @@ describe('All 12 active property types + ai_autofill & Page-as-Row lifecycle', (
         { id: 'project', name: 'Project', type: 'relation', sortOrder: 9000, relationDatabaseId: targetDb.id },
         { id: 'created', name: 'Created', type: 'created_time', sortOrder: 10000 },
         { id: 'updated', name: 'Updated', type: 'updated_time', sortOrder: 11000 },
-        { id: 'ai_note', name: 'AI Summary', type: 'ai_autofill', sortOrder: 12000 },
+        {
+          id: 'ai_note',
+          name: 'AI Summary',
+          type: 'ai_autofill',
+          sortOrder: 12000,
+          aiAutofill: {
+            mode: 'extract',
+            prompt: 'List 3 tags.',
+            sourcePropertyIds: ['summary'],
+            includePageBody: false,
+          },
+        },
       ],
     })
     assert.equal(updated.ok, true)
     assert.equal(updated.value.database.properties.length, 13)
+    const aiProp = updated.value.database.properties.find(p => p.id === 'ai_note')
+    assert.deepEqual(aiProp.aiAutofill, {
+      mode: 'extract',
+      prompt: 'List 3 tags.',
+      sourcePropertyIds: ['summary'],
+      includePageBody: false,
+      model: null,
+    })
 
     const created = service.createDatabaseRow({
       databaseId: mainDb.id,

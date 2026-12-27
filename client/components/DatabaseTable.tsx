@@ -77,6 +77,10 @@ export interface DatabaseTableProps {
   onSortColumn: (propertyId: string) => void
   onResizeColumn: (propertyId: string, width: number) => void
   onChangeAggregation?: (propertyId: string, aggregation: ColumnAggregation) => void
+  onTriggerAiAutofill?: (row: DatabaseRow, property: PropertyDefinition) => void
+  onRunAiAutofillBatch?: (propertyId: string, opts: { onlyEmpty: boolean; overwrite: boolean }) => void
+  aiBusyKeys?: ReadonlySet<string>
+  aiBusyColumnId?: string | null
   t?: TFn
 }
 
@@ -96,6 +100,10 @@ export function DatabaseTable({
   onSortColumn,
   onResizeColumn,
   onChangeAggregation,
+  onTriggerAiAutofill,
+  onRunAiAutofillBatch,
+  aiBusyKeys,
+  aiBusyColumnId = null,
   t,
 }: DatabaseTableProps): JSX.Element {
   const tx = (key: string, fallback: string, params?: Record<string, string | number>) =>
@@ -241,6 +249,20 @@ export function DatabaseTable({
                 >
                   <span style={{ fontSize: 11.5, opacity: 0.72, flexShrink: 0 }}>{meta.icon}</span>
                   <span className="mn-db-th-label">{col.name}</span>
+                  {col.type === 'ai_autofill' && onRunAiAutofillBatch && (
+                    <button
+                      type="button"
+                      className="mn-db-th-ai-btn"
+                      disabled={aiBusyColumnId === col.id}
+                      title={tx('db.aiAutofill.fillEmpty', 'Fill empty')}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onRunAiAutofillBatch(col.id, { onlyEmpty: true, overwrite: false })
+                      }}
+                    >
+                      {aiBusyColumnId === col.id ? '…' : '✦'}
+                    </button>
+                  )}
                   {sortDir && (
                     <span className="mn-db-th-sort">{sortDir === 'asc' ? '↑' : '↓'}</span>
                   )}
@@ -273,6 +295,8 @@ export function DatabaseTable({
                       onChange={(nextVal) => onUpdateCell(row, col, nextVal)}
                       onCreateOption={onCreateOption}
                       onOpenRow={onOpenRow}
+                      onTriggerAiAutofill={col.type === 'ai_autofill' ? onTriggerAiAutofill : undefined}
+                      aiGenerating={col.type === 'ai_autofill' && (aiBusyColumnId === col.id || Boolean(aiBusyKeys?.has(`${row.pageId}:${col.id}`)))}
                       t={t}
                     />
                   </div>

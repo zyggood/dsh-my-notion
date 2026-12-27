@@ -33,6 +33,8 @@ export interface SidePeekDrawerProps {
   onClose: () => void
   onOpenFullPage: (pageId: string) => void
   onUpdateProperty?: (pageId: string, property: PropertyDefinition, value: unknown) => void
+  onTriggerAiAutofill?: (row: DatabaseRow, property: PropertyDefinition) => void
+  aiBusyKeys?: ReadonlySet<string>
   onCreateOption?: (
     propertyId: string,
     label: string,
@@ -51,6 +53,8 @@ export function SidePeekDrawer({
   onClose,
   onOpenFullPage,
   onUpdateProperty,
+  onTriggerAiAutofill,
+  aiBusyKeys,
   onCreateOption,
   renderPageEditor,
   t,
@@ -187,6 +191,8 @@ export function SidePeekDrawer({
                         onChange={(nextVal) => onUpdateProperty?.(pageId, prop, nextVal)}
                         onCreateOption={onCreateOption}
                         onOpenRow={(targetPageId) => onOpenFullPage(targetPageId)}
+                        onTriggerAiAutofill={prop.type === 'ai_autofill' ? onTriggerAiAutofill : undefined}
+                        aiGenerating={prop.type === 'ai_autofill' && Boolean(aiBusyKeys?.has(`${row.pageId}:${prop.id}`))}
                         t={t}
                       />
                     </div>

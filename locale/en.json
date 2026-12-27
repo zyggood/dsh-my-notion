@@ -483,6 +483,23 @@
     "ai.preset.shorter": "Shorter",
     "ai.preset.longer": "Longer",
     "ai.preset.summarize": "Summarize",
-    "ai.preset.translate": "Translate"
+    "ai.preset.translate": "Translate",
+    "db.aiAutofill.generating": "Generating…",
+    "db.aiAutofill.generate": "Generate with AI",
+    "db.aiAutofill.generateShort": "Generate",
+    "db.aiAutofill.regenerate": "Regenerate with AI",
+    "db.aiAutofill.mode": "Generation mode",
+    "db.aiAutofill.mode.summary": "Summary",
+    "db.aiAutofill.mode.extract": "Extract keywords",
+    "db.aiAutofill.mode.translate": "Translate (ZH ↔ EN)",
+    "db.aiAutofill.mode.action_items": "Action items",
+    "db.aiAutofill.mode.custom": "Custom instruction",
+    "db.aiAutofill.prompt": "Custom prompt",
+    "db.aiAutofill.promptPlaceholder": "Optional guidance for AI output…",
+    "db.aiAutofill.sources": "Source fields (none = all)",
+    "db.aiAutofill.includeBody": "Include page body content",
+    "db.aiAutofill.fillEmpty": "Fill empty",
+    "db.aiAutofill.regenAll": "Regenerate all",
+    "db.aiAutofill.failed": "AI autofill failed."
   }
 }

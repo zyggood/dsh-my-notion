@@ -483,6 +483,23 @@
     "ai.preset.shorter": "精简",
     "ai.preset.longer": "扩写",
     "ai.preset.summarize": "总结",
-    "ai.preset.translate": "中英互译"
+    "ai.preset.translate": "中英互译",
+    "db.aiAutofill.generating": "生成中…",
+    "db.aiAutofill.generate": "使用 AI 生成",
+    "db.aiAutofill.generateShort": "生成",
+    "db.aiAutofill.regenerate": "使用 AI 重新生成",
+    "db.aiAutofill.mode": "生成模式",
+    "db.aiAutofill.mode.summary": "页面摘要",
+    "db.aiAutofill.mode.extract": "提取关键词",
+    "db.aiAutofill.mode.translate": "自动翻译（中 ↔ 英）",
+    "db.aiAutofill.mode.action_items": "提取待办项",
+    "db.aiAutofill.mode.custom": "自定义指令",
+    "db.aiAutofill.prompt": "自定义提示词",
+    "db.aiAutofill.promptPlaceholder": "可选：补充 AI 输出要求…",
+    "db.aiAutofill.sources": "参考字段（不选则自动全部参考）",
+    "db.aiAutofill.includeBody": "包含页面正文内容",
+    "db.aiAutofill.fillEmpty": "填充空白行",
+    "db.aiAutofill.regenAll": "重新生成全部",
+    "db.aiAutofill.failed": "AI 自动填充失败。"
   }
 }

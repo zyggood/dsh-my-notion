@@ -505,6 +505,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   const [peekDatabase, setPeekDatabase] = useState<DatabaseSchema | null>(null)
   const [peekRow, setPeekRow] = useState<DatabaseRow | null>(null)
   const [peekRelationTargets, setPeekRelationTargets] = useState<Record<string, RelationTargetItem[]>>({})
+  const [peekAiBusyKeys, setPeekAiBusyKeys] = useState<Set<string>>(() => new Set())
 
   const [sidebarWidth, setSidebarWidth] = useState(258)
   const [drawerPinned, setDrawerPinned] = useState<boolean>(() => readInitialDrawerPinned())
@@ -1168,6 +1169,46 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     }
   }
 
+  const handlePeekTriggerAiAutofill = useCallback(async (row: DatabaseRow, property: PropertyDefinition) => {
+    if (!peekDatabase) return
+    const key = `${row.pageId}:${property.id}`
+    setPeekAiBusyKeys((prev) => {
+      const next = new Set(prev)
+      next.add(key)
+      return next
+    })
+    try {
+      const res = await notionApi.runAiAutofill({
+        databaseId: peekDatabase.id,
+        propertyId: property.id,
+        pageIds: [row.pageId],
+        onlyEmpty: false,
+        overwrite: true,
+      })
+      if (!res.ok) {
+        showToast(res.error?.message || t('db.aiAutofill.failed'))
+        return
+      }
+      const item = res.value.results.find(r => r.pageId === row.pageId)
+      if (item?.status === 'updated' && item.value !== undefined) {
+        setPeekRow(prev => (prev && prev.pageId === row.pageId
+          ? { ...prev, properties: { ...prev.properties, [property.id]: item.value } }
+          : prev))
+        setDbRefreshKey(k => k + 1)
+      } else if (item?.status === 'failed') {
+        showToast(item.error || t('db.aiAutofill.failed'))
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('db.aiAutofill.failed'))
+    } finally {
+      setPeekAiBusyKeys((prev) => {
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
+    }
+  }, [peekDatabase, showToast, t])
+
   const activeSpace = useMemo(
     () => spaces.find(s => s.id === activeSpaceId) ?? spaces[0] ?? null,
     [spaces, activeSpaceId],
@@ -1525,6 +1566,8 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
           onClose={closePeek}
           onOpenFullPage={(pid) => handleOpenRow(pid, 'full')}
           onUpdateProperty={peekDatabase ? (pid, prop, val) => void handlePeekUpdateProperty(pid, prop, val) : undefined}
+          onTriggerAiAutofill={peekDatabase ? (row, prop) => void handlePeekTriggerAiAutofill(row, prop) : undefined}
+          aiBusyKeys={peekAiBusyKeys}
           onCreateOption={peekDatabase ? handlePeekCreateOption : undefined}
           renderPageEditor={(pid) => (
             peekBundle && peekBundle.page.id === pid ? (
