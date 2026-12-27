@@ -90,7 +90,7 @@ describe('DSH plugin manifest, metadata, and bundle safety', () => {
       assert.match(clientCode, new RegExp(`name:["'\`]${slot.replace(/\./g, '\\.')}["'\`],\\s*id:`))
       assert.doesNotMatch(clientCode, new RegExp(`name:["'\`]${slot.replace(/\./g, '\\.')}["'\`],\\s*key:`))
     }
-    for (const keyedSlot of ['main', 'plugins.bundle.config']) {
+    for (const keyedSlot of ['main', 'plugins.bundle.config', 'conversation.user.text.node']) {
       assert.match(clientCode, new RegExp(`name:["'\`]${keyedSlot.replace(/\./g, '\\.')}["'\`],\\s*key:`))
     }
     // Route A: zero fake-session slot registrations.
@@ -101,5 +101,8 @@ describe('DSH plugin manifest, metadata, and bundle safety', () => {
     assert.ok(clientCode.includes('contextMenus'), 'lib/client.js must register contextMenus contribution')
     assert.ok(clientCode.includes('open-workspace'), 'lib/client.js must register open-workspace menu item')
     assert.ok(clientCode.includes('new-workspace-page'), 'lib/client.js must register new-workspace-page menu item')
+    // Phase 4 @My Notion mention source & sent-bubble reference chip.
+    assert.ok(clientCode.includes('inputTriggers'), 'lib/client.js must register inputTriggers source')
+    assert.ok(clientCode.includes('my-notion-ref'), 'lib/client.js must register my-notion-ref rule and chip slot')
   })
 })

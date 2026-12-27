@@ -12,7 +12,7 @@ import type { FooterTreeSnapshot, PageMeta, SpaceItem, TFn } from '../types'
 
 function TriangleIcon({ open }: { open: boolean }): JSX.Element {
   return (
-    <svg width="8" height="8" viewBox="0 0 8 8" className={`mn-dsh-footer-arrow${open ? ' open' : ''}`} aria-hidden="true">
+    <svg width="8" height="8" viewBox="0 0 8 8" className={`mn-ft-arrow${open ? ' open' : ''}`} aria-hidden="true">
       <path d="M2 1.2L6.6 4 2 6.8z" fill="currentColor" />
     </svg>
   )
@@ -324,7 +324,7 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
   useEffect(() => {
     if (!expanded || !snap.selectedPageId || !bodyRef.current) return
     const raf = window.requestAnimationFrame(() => {
-      const activeEl = bodyRef.current?.querySelector<HTMLElement>('.mn-dsh-footer-row.active')
+      const activeEl = bodyRef.current?.querySelector<HTMLElement>('.mn-ft-row.active')
       activeEl?.scrollIntoView({ block: 'nearest' })
     })
     return () => { window.cancelAnimationFrame(raf) }
@@ -453,7 +453,7 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
     return (
       <div key={page.id}>
         <div
-          className={`mn-dsh-footer-row${hasKids ? ' expandable' : ''}${isActive ? ' active' : ''}`}
+          className={`mn-ft-row${hasKids ? ' expandable' : ''}${isActive ? ' active' : ''}`}
           style={{ paddingInlineStart: `calc(var(--dsh-sidebar-row-padding, 12px) - var(--dsh-sidebar-paint-inset, 3px) + ${depth * 16}px)` }}
           onClick={() => onSelectPage(page.id)}
           title={page.title || t('footerTree.untitled')}
@@ -461,7 +461,7 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
           {hasKids ? (
             <button
               type="button"
-              className="mn-dsh-footer-slot mn-dsh-footer-slot-btn"
+              className="mn-ft-slot mn-ft-slot-btn"
               aria-label={t('footerTree.toggle')}
               aria-expanded={isExpanded}
               onClick={(e) => {
@@ -469,17 +469,17 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
                 togglePage(page.id)
               }}
             >
-              <span className={`mn-dsh-footer-glyph-idle${isActive ? ' active' : ''}`} aria-hidden="true"><PageGlyph page={page} /></span>
-              <span className="mn-dsh-footer-glyph-hover" aria-hidden="true"><TriangleIcon open={isExpanded} /></span>
+              <span className={`mn-ft-glyph-idle${isActive ? ' active' : ''}`} aria-hidden="true"><PageGlyph page={page} /></span>
+              <span className="mn-ft-glyph-hover" aria-hidden="true"><TriangleIcon open={isExpanded} /></span>
             </button>
           ) : (
-            <span className={`mn-dsh-footer-slot${isActive ? ' active' : ''}`} aria-hidden="true"><PageGlyph page={page} /></span>
+            <span className={`mn-ft-slot${isActive ? ' active' : ''}`} aria-hidden="true"><PageGlyph page={page} /></span>
           )}
-          <span className="mn-dsh-footer-label">{page.title || t('footerTree.untitled')}</span>
-          <span className="mn-dsh-footer-row-actions">
+          <span className="mn-ft-label">{page.title || t('footerTree.untitled')}</span>
+          <span className="mn-ft-row-actions">
             <button
               type="button"
-              className="mn-dsh-footer-add"
+              className="mn-ft-add"
               title={t('footerTree.addChild')}
               aria-label={t('footerTree.addChild')}
               disabled={creating}
@@ -492,7 +492,7 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
             </button>
             <button
               type="button"
-              className="mn-dsh-footer-add danger"
+              className="mn-ft-add danger"
               title={t('footerTree.trash')}
               aria-label={t('footerTree.trash')}
               onClick={(e) => {
@@ -510,22 +510,22 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
   }
 
   return (
-    <div className={`mn-dsh-footer${expanded ? ' expanded' : ''}`}>
-      <div className="mn-dsh-footer-head">
+    <div className={`mn-ft${expanded ? ' expanded' : ''}`}>
+      <div className="mn-ft-head">
         <button
           type="button"
-          className="mn-dsh-footer-toggle"
+          className="mn-ft-toggle"
           aria-expanded={expanded}
           aria-label={t('footerTree.toggle')}
           onClick={() => setExpanded(v => !v)}
         >
-          <span className="mn-dsh-footer-title">{t('panel.title')}</span>
-          <span className="mn-dsh-footer-head-chev" aria-hidden="true"><TriangleIcon open={expanded} /></span>
+          <span className="mn-ft-title">{t('panel.title')}</span>
+          <span className="mn-ft-head-chev" aria-hidden="true"><TriangleIcon open={expanded} /></span>
         </button>
-        <div className="mn-dsh-footer-actions">
+        <div className="mn-ft-actions">
           <button
             type="button"
-            className="mn-dsh-footer-act"
+            className="mn-ft-act"
             title={t('footerTree.search')}
             aria-label={t('footerTree.search')}
             onClick={(e) => {
@@ -540,7 +540,7 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
           </button>
           <button
             type="button"
-            className="mn-dsh-footer-act"
+            className="mn-ft-act"
             title={t('footerTree.newPage')}
             aria-label={t('footerTree.newPage')}
             disabled={creating}
@@ -557,16 +557,16 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
       </div>
 
       {expanded && (
-        <div ref={bodyRef} className="mn-dsh-footer-body">
+        <div ref={bodyRef} className="mn-ft-body">
           {snap.loading && !snap.loaded && (
-            <div className="mn-dsh-footer-note">{t('footerTree.loading')}</div>
+            <div className="mn-ft-note">{t('footerTree.loading')}</div>
           )}
           {snap.error && (
-            <div className="mn-dsh-footer-note error">
+            <div className="mn-ft-note error">
               <span>{snap.error}</span>
               <button
                 type="button"
-                className="mn-dsh-footer-retry"
+                className="mn-ft-retry"
                 onClick={() => void store.refresh()}
               >
                 {t('footerTree.retry')}
@@ -574,32 +574,32 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
             </div>
           )}
           {!snap.loading && !snap.error && snap.loaded && snap.spaces.length === 0 && (
-            <div className="mn-dsh-footer-note">{t('footerTree.empty')}</div>
+            <div className="mn-ft-note">{t('footerTree.empty')}</div>
           )}
 
           {favorites.length > 0 && (
             <>
-              <div className="mn-dsh-footer-section">
-                <div className="mn-dsh-footer-section-label">{t('footerTree.favorites')}</div>
+              <div className="mn-ft-section">
+                <div className="mn-ft-section-label">{t('footerTree.favorites')}</div>
                 {favorites.map(page => (
                   <div
                     key={`fav:${page.id}`}
-                    className={`mn-dsh-footer-row${snap.selectedPageId === page.id ? ' active' : ''}`}
+                    className={`mn-ft-row${snap.selectedPageId === page.id ? ' active' : ''}`}
                     onClick={() => onSelectPage(page.id)}
                     title={page.title || t('footerTree.untitled')}
                   >
-                    <span className={`mn-dsh-footer-slot${snap.selectedPageId === page.id ? ' active' : ''}`} aria-hidden="true"><PageGlyph page={page} /></span>
-                    <span className="mn-dsh-footer-label">{page.title || t('footerTree.untitled')}</span>
+                    <span className={`mn-ft-slot${snap.selectedPageId === page.id ? ' active' : ''}`} aria-hidden="true"><PageGlyph page={page} /></span>
+                    <span className="mn-ft-label">{page.title || t('footerTree.untitled')}</span>
                   </div>
                 ))}
               </div>
-              <div className="mn-dsh-footer-divider" />
+              <div className="mn-ft-divider" />
             </>
           )}
 
           {snap.spaces.length > 0 && (
-            <div className="mn-dsh-footer-section">
-              <div className="mn-dsh-footer-section-label">{t('footerTree.spaces')}</div>
+            <div className="mn-ft-section">
+              <div className="mn-ft-section-label">{t('footerTree.spaces')}</div>
               {snap.spaces.map((space) => {
                 const isOpen = expandedSpaces.has(space.id)
                 const roots = childrenByKey.get(`${space.id}::__root__`) ?? []
@@ -607,21 +607,21 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
                 return (
                   <div key={space.id}>
                     <div
-                      className="mn-dsh-footer-row space expandable"
+                      className="mn-ft-row space expandable"
                       onClick={() => toggleSpace(space.id)}
                       title={space.name}
                     >
-                      <span className="mn-dsh-footer-slot" aria-hidden="true">
-                        <span className={`mn-dsh-footer-glyph-idle${spaceHasActive ? ' active' : ''}`}>
+                      <span className="mn-ft-slot" aria-hidden="true">
+                        <span className={`mn-ft-glyph-idle${spaceHasActive ? ' active' : ''}`}>
                           {!space.icon || space.icon === '📁' ? <FolderIcon open={isOpen} /> : space.icon}
                         </span>
-                        <span className="mn-dsh-footer-glyph-hover"><TriangleIcon open={isOpen} /></span>
+                        <span className="mn-ft-glyph-hover"><TriangleIcon open={isOpen} /></span>
                       </span>
-                      <span className="mn-dsh-footer-label">{space.name}</span>
-                      <span className="mn-dsh-footer-row-actions">
+                      <span className="mn-ft-label">{space.name}</span>
+                      <span className="mn-ft-row-actions">
                         <button
                           type="button"
-                          className="mn-dsh-footer-add"
+                          className="mn-ft-add"
                           title={t('footerTree.newPage')}
                           aria-label={t('footerTree.newPage')}
                           disabled={creating}
@@ -637,7 +637,7 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
                     {isOpen && (
                       roots.length > 0
                         ? roots.map(p => renderPageRows(p, 1, new Set()))
-                        : <div className="mn-dsh-footer-note indent">{t('footerTree.empty')}</div>
+                        : <div className="mn-ft-note indent">{t('footerTree.empty')}</div>
                     )}
                   </div>
                 )
@@ -645,9 +645,9 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
             </div>
           )}
 
-          <div className="mn-dsh-footer-divider" />
+          <div className="mn-ft-divider" />
           <div
-            className="mn-dsh-footer-row"
+            className="mn-ft-row"
             role="button"
             tabIndex={0}
             onClick={onOpenPortability}
@@ -659,11 +659,11 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
             }}
             title={t('footerTree.portability')}
           >
-            <span className="mn-dsh-footer-slot" aria-hidden="true"><DataIcon /></span>
-            <span className="mn-dsh-footer-label">{t('footerTree.portability')}</span>
+            <span className="mn-ft-slot" aria-hidden="true"><DataIcon /></span>
+            <span className="mn-ft-label">{t('footerTree.portability')}</span>
           </div>
           <div
-            className="mn-dsh-footer-row"
+            className="mn-ft-row"
             role="button"
             tabIndex={0}
             onClick={onOpenTrash}
@@ -675,8 +675,8 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
             }}
             title={t('footerTree.trashBin')}
           >
-            <span className="mn-dsh-footer-slot" aria-hidden="true"><TrashIcon size={14} /></span>
-            <span className="mn-dsh-footer-label">{t('footerTree.trashBin')}</span>
+            <span className="mn-ft-slot" aria-hidden="true"><TrashIcon size={14} /></span>
+            <span className="mn-ft-label">{t('footerTree.trashBin')}</span>
           </div>
         </div>
       )}
@@ -684,24 +684,24 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
       {createMenu && (
         <div
           ref={menuRef}
-          className="mn-dsh-footer-create-menu"
+          className="mn-ft-create-menu"
           style={{ top: createMenu.top, left: createMenu.left }}
           role="menu"
         >
-          <button type="button" className="mn-dsh-footer-create-item" role="menuitem" onClick={() => void handleQuickCreate(createMenu.spaceId, null)}>
+          <button type="button" className="mn-ft-create-item" role="menuitem" onClick={() => void handleQuickCreate(createMenu.spaceId, null)}>
             <span aria-hidden="true">📄</span>
             <span>{t('footerTree.newPage')}</span>
           </button>
-          <div className="mn-dsh-footer-create-sep" />
-          <button type="button" className="mn-dsh-footer-create-item" role="menuitem" onClick={() => void handleQuickCreateDatabase('blank', createMenu.spaceId)}>
+          <div className="mn-ft-create-sep" />
+          <button type="button" className="mn-ft-create-item" role="menuitem" onClick={() => void handleQuickCreateDatabase('blank', createMenu.spaceId)}>
             <span aria-hidden="true">🗃️</span>
             <span>{t('footerTree.newBlankDb')}</span>
           </button>
-          <button type="button" className="mn-dsh-footer-create-item" role="menuitem" onClick={() => void handleQuickCreateDatabase('tasks', createMenu.spaceId)}>
+          <button type="button" className="mn-ft-create-item" role="menuitem" onClick={() => void handleQuickCreateDatabase('tasks', createMenu.spaceId)}>
             <span aria-hidden="true">✅</span>
             <span>{t('footerTree.newTasksDb')}</span>
           </button>
-          <button type="button" className="mn-dsh-footer-create-item" role="menuitem" onClick={() => void handleQuickCreateDatabase('notes', createMenu.spaceId)}>
+          <button type="button" className="mn-ft-create-item" role="menuitem" onClick={() => void handleQuickCreateDatabase('notes', createMenu.spaceId)}>
             <span aria-hidden="true">📚</span>
             <span>{t('footerTree.newNotesDb')}</span>
           </button>

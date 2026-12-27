@@ -464,7 +464,7 @@
     "ai.askDsh": "问 AI",
     "ai.askDshTooltip": "携带当前页面/数据库上下文发起 DSH 新对话",
     "ai.askDshCopied": "已复制上下文到剪贴板并切换回 DSH 对话。",
-    "ai.askDshOpened": "已将上下文预填到 DSH 对话输入框。",
+    "ai.askDshOpened": "已在 DSH 对话中插入 @ 引用。",
     "block.ai": "AI 写作助手",
     "ai.titleSlash": "AI 助手",
     "ai.titleSelection": "AI 编辑选区",

@@ -170,8 +170,34 @@ export interface LocaleRegistryLike {
   bind(namespace: string): TFn
 }
 
+export interface MentionReferenceInsert {
+  readonly source: 'my-notion'
+  readonly ref: string
+  readonly label: string
+  readonly appearance: 'file' | 'folder'
+  readonly clipboardText: string
+}
+
+export interface MentionCandidate {
+  readonly name: string
+  readonly description?: string
+  readonly icon?: 'file' | 'folder' | 'session'
+  readonly section?: string
+  readonly value?: string
+}
+
+export type MentionPickOutcome = { readonly insert: MentionReferenceInsert } | undefined
+
+export interface MentionSourceImpl {
+  candidates(session: unknown, req: { query: string; signal?: AbortSignal }): Promise<MentionCandidate[]>
+  onPick(pick: { candidate: MentionCandidate }): MentionPickOutcome
+  clipboardText(ref: string): string
+  serialize(ref: string, signal: AbortSignal): Promise<string>
+}
+
 export interface EditorChunkModule {
   Workspace: (props: EditorWorkspaceProps) => JSX.Element
   QuickSwitcher: (props: QuickSwitcherProps) => JSX.Element
   registerFullLocales: (locale: LocaleRegistryLike, namespace?: string) => { t: TFn; dispose: () => void }
+  mentionSource: MentionSourceImpl
 }

@@ -5,6 +5,7 @@
  * context menu contribution. The full Notion workspace & TipTap editor load
  * lazily inside `lib/editor-chunk.js`.
  */
+import { extractPageIdFromRef, matchMyNotionRef } from '../lib/mention-utils.js'
 import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 
 import {
@@ -269,10 +270,9 @@ function QuickSwitcherOverlay(props: {
   shellT: TFn
   ensureLocales: (mod: EditorChunkModule) => TFn
   switcher: SwitcherController
-  openPanel: () => void
-  setPendingPage: (pageId: string) => void
+  openPage: (pageId: string) => void
 }): JSX.Element | null {
-  const { shellT, ensureLocales, switcher, openPanel, setPendingPage } = props
+  const { shellT, ensureLocales, switcher, openPage } = props
   const [open, setOpen] = useState(() => switcher.isOpen())
   const { chunk, editorT, error } = useEditorChunk(ensureLocales, open)
 
@@ -310,9 +310,7 @@ function QuickSwitcherOverlay(props: {
       onClose={() => switcher.close()}
       onSelect={(pageId) => {
         switcher.close()
-        setPendingPage(pageId)
-        openPanel()
-        switcher.selectPage(pageId)
+        openPage(pageId)
       }}
     />
   )
@@ -425,6 +423,12 @@ function apply(ctx: ClientContext): void {
     } catch {
       // Layout may not be ready during teardown/boot.
     }
+  }
+
+  const openNotionPage = (pageId: string) => {
+    setPendingPage(pageId)
+    openPanel()
+    switcher.selectPage(pageId)
   }
 
   const isCurrentlyActive = (fallbackActive: boolean): boolean =>
@@ -551,7 +555,7 @@ function apply(ctx: ClientContext): void {
   // 4. Quick Switcher overlay
   ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register(
     { name: 'shell.overlay', id: PACKAGE_NAME, locale: LOCALE_NS },
-    () => <QuickSwitcherOverlay shellT={t} ensureLocales={ensureLocales} switcher={switcher} openPanel={openPanel} setPendingPage={setPendingPage} />,
+    () => <QuickSwitcherOverlay shellT={t} ensureLocales={ensureLocales} switcher={switcher} openPage={openNotionPage} />,
   )) as () => void, 'my-notion: quick switcher overlay')
 
   // 5. Collapsible My Notion tree in DSH left sidebar footer (above Settings)
@@ -562,11 +566,7 @@ function apply(ctx: ClientContext): void {
         wide={props?.wide}
         t={t}
         store={footerTreeStore}
-        onSelectPage={(pageId) => {
-          setPendingPage(pageId)
-          openPanel()
-          switcher.selectPage(pageId)
-        }}
+        onSelectPage={openNotionPage}
         onOpenSearch={() => switcher.open()}
         onOpenPanel={openPanel}
         onOpenPortability={() => requestAction('portability')}
@@ -615,13 +615,65 @@ function apply(ctx: ClientContext): void {
     }
   }
 
-  if (typeof ctx.inject === 'function') {
-    ctx.inject(['contextMenus'], (scoped) => {
-      registerContextMenu(scoped)
-    })
-  } else if ((ctx as any).contextMenus) {
-    registerContextMenu(ctx)
+  const onSvc = (name: string, fn: (target: any) => void) => {
+    if (typeof ctx.inject === 'function') ctx.inject([name], fn)
+    else fn(ctx)
   }
+
+  onSvc('contextMenus', registerContextMenu)
+
+  // 6. Native @My Notion mention source & clickable sent-bubble reference chip
+  onSvc('inputTriggers', (target) => {
+    const it = target?.inputTriggers
+    if (!it?.registerSource) return
+    const dispose = it.registerSource({
+      trigger: '@',
+      name: 'my-notion',
+      order: 20,
+      showGroupTitle: false,
+      async candidates(session: unknown, req: { query: string; signal?: AbortSignal }) {
+        return (await loadEditorChunk()).mentionSource.candidates(session, req)
+      },
+      onPick(pick: { candidate: any }) {
+        return getLoadedEditorChunk()?.mentionSource.onPick(pick)
+      },
+      openReference(_session: unknown, r: { ref: string }) {
+        const pid = extractPageIdFromRef(r.ref)
+        if (!pid) return false
+        openNotionPage(pid)
+        return true
+      },
+      codec: {
+        clipboardText(ref: string) {
+          return getLoadedEditorChunk()?.mentionSource.clipboardText(ref) ?? `@[My Notion](my-notion://page/${ref})`
+        },
+        async serialize(ref: string, signal: AbortSignal) {
+          return (await loadEditorChunk()).mentionSource.serialize(ref, signal)
+        },
+      },
+    })
+    if (typeof dispose === 'function') (target?.effect ? target : ctx).effect(() => dispose, 'mn:@')
+  })
+
+  onSvc('uiConversation', (target) => {
+    const ut = target?.uiConversation?.userText
+    if (!ut?.register) return
+    const dispose = ut.register({ id: 'my-notion-ref', order: 10, match: matchMyNotionRef })
+    if (typeof dispose === 'function') (target?.effect ? target : ctx).effect(() => dispose, 'mn:ut')
+  })
+
+  ctx.effect(() => ctx.slots.inject('conversation.user.text.node', () => ctx.slots.register(
+    { name: 'conversation.user.text.node', key: 'my-notion-ref', priority: 100 },
+    (p: { node?: { data?: { kind?: string; pageId?: string; id?: string; label?: string } }; interactive?: boolean }) => {
+      const d = p?.node?.data
+      if (!d) return null
+      const pid = d.pageId || (d.kind === 'page' ? d.id : '')
+      const label = `${d.kind === 'database' ? '🗂️' : '📄'} ${d.label || ''}`
+      return p.interactive && pid
+        ? <button type="button" className="mn-ref" onClick={() => openNotionPage(pid)}>{label}</button>
+        : <span className="mn-ref">{label}</span>
+    },
+  )) as () => void, 'mn:chip')
 }
 
 declare const module: { exports: ClientModule }

@@ -12,7 +12,12 @@ import en from '../locale/en.json'
 import zh from '../locale/zh.json'
 
 import { notionApi } from './api'
-import { buildDatabaseChatPrompt, buildPageChatPrompt, startDshChatWithContext } from './ai-bridge'
+import {
+  makeDatabaseReferenceInsert,
+  makePageReferenceInsert,
+  mentionSourceImpl,
+  startDshChatWithReference,
+} from './ai-bridge'
 import { BreadcrumbTrail } from './components/BreadcrumbTrail'
 import { DatabaseView } from './components/DatabaseView'
 import { DataPortabilityModal } from './components/DataPortabilityModal'
@@ -1237,21 +1242,26 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
 
   const handleAskDshAiForPage = useCallback(async (page: PageMeta) => {
     try {
-      const mdRes = await notionApi.exportMarkdown(page.id)
-      const space = spaces.find(s => s.id === page.spaceId) ?? activeSpace
-      const prompt = buildPageChatPrompt({ page, space, markdown: mdRes.markdown })
-      const res = await startDshChatWithContext(hostCtx, { workspaceId: boundWorkspaceId, prompt })
-      showToast(res.mode === 'session' ? t('ai.askDshOpened') : t('ai.askDshCopied'))
+      const reference = makePageReferenceInsert({
+        id: page.id,
+        title: page.title || t('page.untitled'),
+      })
+      const res = await startDshChatWithReference(hostCtx, { workspaceId: boundWorkspaceId, reference })
+      showToast(res.mode === 'clipboard' ? t('ai.askDshCopied') : t('ai.askDshOpened'))
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('common.error'))
     }
-  }, [activeSpace, boundWorkspaceId, hostCtx, showToast, spaces, t])
+  }, [boundWorkspaceId, hostCtx, showToast, t])
 
-  const handleAskDshAiForDatabase = useCallback(async (schema: DatabaseSchema, rows: DatabaseRow[], totalCount: number) => {
+  const handleAskDshAiForDatabase = useCallback(async (schema: DatabaseSchema, _rows?: DatabaseRow[], _totalCount?: number) => {
     try {
-      const prompt = buildDatabaseChatPrompt({ schema, rows, totalCount })
-      const res = await startDshChatWithContext(hostCtx, { workspaceId: boundWorkspaceId, prompt })
-      showToast(res.mode === 'session' ? t('ai.askDshOpened') : t('ai.askDshCopied'))
+      const reference = makeDatabaseReferenceInsert({
+        id: schema.id,
+        pageId: schema.pageId,
+        title: schema.title || t('db.untitled'),
+      })
+      const res = await startDshChatWithReference(hostCtx, { workspaceId: boundWorkspaceId, reference })
+      showToast(res.mode === 'clipboard' ? t('ai.askDshCopied') : t('ai.askDshOpened'))
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('common.error'))
     }
@@ -1626,4 +1636,5 @@ export {
   Workspace,
   QuickSwitcherStyled as QuickSwitcher,
   registerFullLocales,
+  mentionSourceImpl as mentionSource,
 }
