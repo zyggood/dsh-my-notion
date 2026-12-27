@@ -509,6 +509,11 @@
     "db.aiAutofill.includeBody": "Include page body content",
     "db.aiAutofill.fillEmpty": "Fill empty",
     "db.aiAutofill.regenAll": "Regenerate all",
-    "db.aiAutofill.failed": "AI autofill failed."
+    "db.aiAutofill.failed": "AI autofill failed.",
+    "ai.modelSelectAria": "Select AI model",
+    "ai.modelFollowDefault": "Default ({model})",
+    "ai.modelFollowDefaultShort": "Follow DSH default",
+    "db.aiAutofill.model": "Model",
+    "db.aiAutofill.modelFollowDefault": "Follow DSH default"
   }
 }

@@ -503,3 +503,30 @@ export const notionApi = {
     }
   },
 }
+
+const AI_STATUS_CACHE_TTL_MS = 30000
+let aiStatusCache: { value: AiStatusResult; at: number } | null = null
+
+export function encodeModelKey(route: { provider: string; model: string } | null | undefined): string {
+  if (!route || !route.provider || !route.model) return ''
+  return `${route.provider}::${route.model}`
+}
+
+export function decodeModelKey(key: string): { provider: string; model: string } | null {
+  if (!key) return null
+  const idx = key.indexOf('::')
+  if (idx <= 0) return null
+  const provider = key.slice(0, idx).trim()
+  const model = key.slice(idx + 2).trim()
+  if (!provider || !model) return null
+  return { provider, model }
+}
+
+export async function getCachedAiStatus(signal?: AbortSignal): Promise<AiStatusResult> {
+  if (aiStatusCache && Date.now() - aiStatusCache.at < AI_STATUS_CACHE_TTL_MS) {
+    return aiStatusCache.value
+  }
+  const res = await notionApi.aiStatus(signal)
+  aiStatusCache = { value: res, at: Date.now() }
+  return res
+}

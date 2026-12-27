@@ -509,6 +509,11 @@
     "db.aiAutofill.includeBody": "包含页面正文内容",
     "db.aiAutofill.fillEmpty": "填充空白行",
     "db.aiAutofill.regenAll": "重新生成全部",
-    "db.aiAutofill.failed": "AI 自动填充失败。"
+    "db.aiAutofill.failed": "AI 自动填充失败。",
+    "ai.modelSelectAria": "选择 AI 模型",
+    "ai.modelFollowDefault": "默认 ({model})",
+    "ai.modelFollowDefaultShort": "跟随 DSH 默认",
+    "db.aiAutofill.model": "模型",
+    "db.aiAutofill.modelFollowDefault": "跟随 DSH 默认"
   }
 }

@@ -7,7 +7,14 @@ import { createPortal } from 'react-dom'
 import type { Editor } from '@tiptap/core'
 
 import { markdownToDoc } from '../../lib/markdown-doc.js'
-import { notionApi, type AiStatusResult, type AiStreamAction } from '../api'
+import {
+  decodeModelKey,
+  encodeModelKey,
+  getCachedAiStatus,
+  notionApi,
+  type AiStatusResult,
+  type AiStreamAction,
+} from '../api'
 import type { TFn } from '../types'
 
 export interface AiInlinePanelProps {
@@ -23,8 +30,31 @@ export interface AiInlinePanelProps {
   onToast: (message: string) => void
 }
 
-let cachedStatus: { value: AiStatusResult; at: number } | null = null
-const STATUS_TTL_MS = 30000
+const AI_PANEL_MODEL_KEY = 'dsh-my-notion.ai-panel-model'
+let memoryPanelModelKey = ''
+
+function readSavedPanelModelKey(): string {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem(AI_PANEL_MODEL_KEY) || memoryPanelModelKey
+    }
+  } catch {
+    // Ignore storage unavailability.
+  }
+  return memoryPanelModelKey
+}
+
+function writeSavedPanelModelKey(key: string): void {
+  memoryPanelModelKey = key
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (key) localStorage.setItem(AI_PANEL_MODEL_KEY, key)
+      else localStorage.removeItem(AI_PANEL_MODEL_KEY)
+    }
+  } catch {
+    // Ignore storage unavailability.
+  }
+}
 
 const SLASH_PRESETS: Array<{ action: AiStreamAction; icon: string; labelKey: string }> = [
   { action: 'continue', icon: '✍️', labelKey: 'ai.preset.continue' },
@@ -87,11 +117,9 @@ export function AiInlinePanel(props: AiInlinePanelProps): JSX.Element | null {
     onToast,
   } = props
 
-  const [status, setStatus] = useState<AiStatusResult | null>(() => {
-    if (cachedStatus && Date.now() - cachedStatus.at < STATUS_TTL_MS) return cachedStatus.value
-    return null
-  })
-  const [statusLoading, setStatusLoading] = useState(!status)
+  const [status, setStatus] = useState<AiStatusResult | null>(null)
+  const [statusLoading, setStatusLoading] = useState(true)
+  const [selectedModelKey, setSelectedModelKey] = useState<string>(() => readSavedPanelModelKey())
   const [prompt, setPrompt] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [output, setOutput] = useState('')
@@ -108,10 +136,9 @@ export function AiInlinePanel(props: AiInlinePanelProps): JSX.Element | null {
     let alive = true
     const ac = new AbortController()
     setStatusLoading(true)
-    notionApi.aiStatus(ac.signal)
+    getCachedAiStatus(ac.signal)
       .then((res) => {
         if (!alive) return
-        cachedStatus = { value: res, at: Date.now() }
         setStatus(res)
       })
       .catch(() => {
@@ -125,6 +152,29 @@ export function AiInlinePanel(props: AiInlinePanelProps): JSX.Element | null {
       alive = false
       ac.abort()
     }
+  }, [])
+
+  const distinctProviderCount = useMemo(
+    () => new Set((status?.models ?? []).map(m => m.provider)).size,
+    [status?.models],
+  )
+
+  const effectiveSelectedKey = useMemo(() => {
+    if (!selectedModelKey) return ''
+    if (!status || status.models.length === 0) return selectedModelKey
+    return status.models.some(m => encodeModelKey({ provider: m.provider, model: m.id }) === selectedModelKey)
+      ? selectedModelKey
+      : ''
+  }, [selectedModelKey, status])
+
+  const selectedModel = useMemo(
+    () => decodeModelKey(effectiveSelectedKey),
+    [effectiveSelectedKey],
+  )
+
+  const handleModelChange = useCallback((nextKey: string) => {
+    setSelectedModelKey(nextKey)
+    writeSavedPanelModelKey(nextKey)
   }, [])
 
   useEffect(() => {
@@ -178,6 +228,7 @@ export function AiInlinePanel(props: AiInlinePanelProps): JSX.Element | null {
         prompt: trimmedPrompt || undefined,
         selection: mode === 'selection' ? selectedText : undefined,
         pageContext,
+        model: selectedModel,
       },
       {
         signal: ac.signal,
@@ -196,7 +247,7 @@ export function AiInlinePanel(props: AiInlinePanelProps): JSX.Element | null {
         },
       },
     )
-  }, [mode, pageContext, prompt, selectedText, stopStreaming, t])
+  }, [mode, pageContext, prompt, selectedModel, selectedText, stopStreaming, t])
 
   const handleApplyReplace = () => {
     if (!output.trim()) return
@@ -252,11 +303,35 @@ export function AiInlinePanel(props: AiInlinePanelProps): JSX.Element | null {
           <span>{mode === 'selection' ? t('ai.titleSelection') : t('ai.titleSlash')}</span>
         </span>
         <div className="mn-ai-head-right">
-          {status?.defaultModel && (
+          {status?.available && status.models.length > 0 ? (
+            <select
+              className="mn-ai-model-select"
+              aria-label={t('ai.modelSelectAria')}
+              title={selectedModel ? `${selectedModel.provider} / ${selectedModel.model}` : (status.defaultModel ? `${status.defaultModel.provider} / ${status.defaultModel.model}` : t('ai.modelFollowDefaultShort'))}
+              value={effectiveSelectedKey}
+              disabled={streaming}
+              onChange={(e) => handleModelChange(e.target.value)}
+            >
+              <option value="">
+                {status.defaultModel?.model
+                  ? t('ai.modelFollowDefault', { model: status.defaultModel.model })
+                  : t('ai.modelFollowDefaultShort')}
+              </option>
+              {status.models.map((m) => {
+                const key = encodeModelKey({ provider: m.provider, model: m.id })
+                const label = distinctProviderCount > 1 ? `${m.providerName} · ${m.name}` : m.name
+                return (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                )
+              })}
+            </select>
+          ) : status?.defaultModel ? (
             <span className="mn-ai-model-pill" title={`${status.defaultModel.provider} / ${status.defaultModel.model}`}>
               {status.defaultModel.model}
             </span>
-          )}
+          ) : null}
           <button
             type="button"
             className="mn-icon-btn sm"

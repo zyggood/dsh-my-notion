@@ -2664,6 +2664,40 @@ ${STYLE_TOKENS}
   white-space: nowrap;
 }
 
+.mn-ai-model-select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 22px;
+  max-width: 196px;
+  padding: 0 20px 0 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background-color: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.06));
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23646a73' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  color: var(--dsw-alias-label-secondary, #646a73);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color 120ms, background-color 120ms, color 120ms;
+}
+
+.mn-ai-model-select:hover:not(:disabled),
+.mn-ai-model-select:focus-visible {
+  border-color: var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.16));
+  color: var(--dsw-alias-label-primary, #1f2329);
+}
+
+.mn-ai-model-select:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .mn-ai-input-row {
   display: flex;
   align-items: center;

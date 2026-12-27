@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { VALID_ROLLUP_FUNCTIONS } from '../../lib/rollup.js'
+import { decodeModelKey, encodeModelKey, getCachedAiStatus, type AiStatusResult } from '../api'
 import { dbApi } from '../db-api'
 import type {
   AiAutofillConfig,
@@ -139,6 +140,9 @@ export function DatabaseToolbar({
   const [targetSchemaCache, setTargetSchemaCache] = useState<Record<string, PropertyDefinition[]>>({})
   const [loadingTargetDbId, setLoadingTargetDbId] = useState<string | null>(null)
 
+  // Lazily loaded AI status for `ai_autofill` model override selector
+  const [aiStatus, setAiStatus] = useState<AiStatusResult | null>(null)
+
   // Local drafts & debounce timers for property name, formula, and option labels
   const [propNameDrafts, setPropNameDrafts] = useState<Record<string, string>>({})
   const [formulaDrafts, setFormulaDrafts] = useState<Record<string, string>>({})
@@ -150,6 +154,24 @@ export function DatabaseToolbar({
 
   const latestPropsRef = useRef<PropertyDefinition[]>(sortedProps)
   latestPropsRef.current = sortedProps
+
+  const editingPropType = editingPropId ? sortedProps.find(p => p.id === editingPropId)?.type : undefined
+  useEffect(() => {
+    if (openMenu !== 'props' || editingPropType !== 'ai_autofill') return
+    let alive = true
+    const ac = new AbortController()
+    getCachedAiStatus(ac.signal)
+      .then((res) => {
+        if (alive) setAiStatus(res)
+      })
+      .catch(() => {
+        if (alive) setAiStatus(null)
+      })
+    return () => {
+      alive = false
+      ac.abort()
+    }
+  }, [openMenu, editingPropType])
   const debounceTimersRef = useRef<Map<string, number>>(new Map())
   const pendingFnsRef = useRef<Map<string, () => void>>(new Map())
 
@@ -1211,6 +1233,40 @@ export function DatabaseToolbar({
                                     <option value="action_items">{tx('db.aiAutofill.mode.action_items', 'Action items')}</option>
                                     <option value="custom">{tx('db.aiAutofill.mode.custom', 'Custom instruction')}</option>
                                   </select>
+                                </div>
+                                <div>
+                                  <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                                    {tx('db.aiAutofill.model', 'Model')}
+                                  </div>
+                                  {(() => {
+                                    const models = aiStatus?.models ?? []
+                                    const providerCount = new Set(models.map(m => m.provider)).size
+                                    const savedKey = encodeModelKey(cfg.model)
+                                    const hasSavedInList = !savedKey || models.some(m => encodeModelKey({ provider: m.provider, model: m.id }) === savedKey)
+                                    const defaultLabel = aiStatus?.defaultModel?.model
+                                      ? `${tx('db.aiAutofill.modelFollowDefault', 'Follow DSH default')} (${aiStatus.defaultModel.model})`
+                                      : tx('db.aiAutofill.modelFollowDefault', 'Follow DSH default')
+                                    return (
+                                      <select
+                                        className="mn-db-select"
+                                        style={{ width: '100%' }}
+                                        value={savedKey}
+                                        onChange={(e) => patchAi({ model: decodeModelKey(e.target.value) })}
+                                      >
+                                        <option value="">{defaultLabel}</option>
+                                        {savedKey && !hasSavedInList && cfg.model && (
+                                          <option value={savedKey}>{cfg.model.model}</option>
+                                        )}
+                                        {models.map((m) => {
+                                          const key = encodeModelKey({ provider: m.provider, model: m.id })
+                                          const label = providerCount > 1 ? `${m.providerName} · ${m.name}` : m.name
+                                          return (
+                                            <option key={key} value={key}>{label}</option>
+                                          )
+                                        })}
+                                      </select>
+                                    )
+                                  })()}
                                 </div>
                                 <div>
                                   <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
