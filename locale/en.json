@@ -397,6 +397,7 @@
     "port.mirrorUnchanged": "Unchanged",
     "port.mirrorPruned": "Pruned",
     "port.pagesImported": "Pages imported",
+    "port.databasesImported": "Databases imported",
     "port.assetsImported": "Assets imported",
     "port.skipped": "Skipped",
     "port.backupPages": "Pages",
@@ -450,6 +451,14 @@
     "port.shortcutDocuments": "Documents",
     "port.shortcutDownloads": "Downloads",
     "port.includeAssets": "Include image assets",
+    "port.dropTitle": "Drop a .zip archive, folder, or .md / .csv file here",
+    "port.dropSubtitle": "Or click to choose files (imports CSV as basic tables, Notion exports supported)",
+    "port.dropActive": "Release to load",
+    "port.dropReading": "Reading files…",
+    "port.dropUnsupported": "No importable .md / .csv files or .zip archive found.",
+    "port.dropOrPath": "Or choose from local path",
+    "port.dropFolderMeta": "Folder · {md} notes, {img} images",
+    "port.dropClear": "Remove selected item",
     "port.mirrorHint": "Only files recorded in the My Notion manifest are overwritten or pruned; other files in the mirror folder stay untouched.",
     "port.backupHint": "The backup contains the current SQLite database, image assets, and an integrity manifest."
   }

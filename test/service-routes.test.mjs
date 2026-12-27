@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -47,9 +47,9 @@ async function post(routePath, body = {}) {
 }
 
 describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
-  it('registers every required route path (36 total)', () => {
+  it('registers every required route path (37 total)', () => {
     const routes = Object.values(ROUTES)
-    assert.equal(routes.length, 36, `expected 36 routes, got ${routes.length}`)
+    assert.equal(routes.length, 37, `expected 37 routes, got ${routes.length}`)
     for (const route of routes) {
       assert.ok(byPath.has(route), `route not registered: ${route}`)
     }
@@ -210,6 +210,55 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     assert.equal(importedSingle.json.value.sourceKind, 'file')
     assert.equal(importedSingle.json.value.importedPages, 1)
 
+    // Binary upload route for drag-and-drop import (ZIP, single MD, error cases).
+    const uploadImportDef = byPath.get(ROUTES.portabilityImportUpload)
+    const zipBytes = readFileSync(exported.json.value.outputPath)
+    const upZipParams = new URLSearchParams({ spaceId: space.id, filename: '导出测试.zip', kind: 'zip' })
+    const upZipRes = await uploadImportDef.fetch(new Request(`http://localhost${ROUTES.portabilityImportUpload}?${upZipParams}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: zipBytes,
+    }))
+    const upZipJson = await upZipRes.json()
+    assert.equal(upZipRes.status, 200)
+    assert.equal(upZipJson.ok, true)
+    assert.equal(upZipJson.value.sourceKind, 'zip')
+    assert.equal(upZipJson.value.importedPages, 1)
+
+    const upMdParams = new URLSearchParams({ spaceId: space.id, filename: 'Dropped Note.md', kind: 'file' })
+    const upMdRes = await uploadImportDef.fetch(new Request(`http://localhost${ROUTES.portabilityImportUpload}?${upMdParams}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: Buffer.from('Hello from drag and drop\n', 'utf8'),
+    }))
+    const upMdJson = await upMdRes.json()
+    assert.equal(upMdRes.status, 200)
+    assert.equal(upMdJson.ok, true)
+    assert.equal(upMdJson.value.sourceKind, 'file')
+
+    const upCsvParams = new URLSearchParams({ spaceId: space.id, filename: 'Tasks.csv', kind: 'file' })
+    const upCsvRes = await uploadImportDef.fetch(new Request(`http://localhost${ROUTES.portabilityImportUpload}?${upCsvParams}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: Buffer.from('Title,Count,Done\r\nItem 1,3,true\r\n', 'utf8'),
+    }))
+    const upCsvJson = await upCsvRes.json()
+    assert.equal(upCsvRes.status, 200)
+    assert.equal(upCsvJson.ok, true)
+    assert.equal(upCsvJson.value.importedDatabases, 1)
+
+    const upEmptyRes = await uploadImportDef.fetch(new Request(`http://localhost${ROUTES.portabilityImportUpload}?spaceId=${space.id}&filename=a.md`, {
+      method: 'POST',
+      body: Buffer.alloc(0),
+    }))
+    assert.equal(upEmptyRes.status, 400)
+
+    const upMissingSpaceRes = await uploadImportDef.fetch(new Request(`http://localhost${ROUTES.portabilityImportUpload}?spaceId=sp_missing&filename=a.md`, {
+      method: 'POST',
+      body: Buffer.from('hi', 'utf8'),
+    }))
+    assert.equal(upMissingSpaceRes.status, 404)
+
     const missingSpace = await post(ROUTES.portabilityImport, {
       spaceId: 'sp_missing',
       sourceDir,
@@ -281,6 +330,7 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     mkdirSync(hiddenDir, { recursive: true })
     writeFileSync(path.join(browseRoot, 'ignore-me.txt'), 'file', 'utf8')
     writeFileSync(path.join(browseRoot, 'notes.md'), '# Notes', 'utf8')
+    writeFileSync(path.join(browseRoot, 'table.csv'), 'Title\nRow\n', 'utf8')
     writeFileSync(path.join(browseRoot, 'archive.zip'), 'zip', 'utf8')
 
     const list1 = await post(ROUTES.fsListDirs, { dir: browseRoot })
@@ -289,7 +339,7 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     assert.deepEqual(list1.json.value.entries.map(e => e.name), ['alpha'])
     assert.equal(list1.json.value.isRoot, false)
 
-    const listImport = await post(ROUTES.fsListDirs, { dir: browseRoot, includeExtensions: ['.md', '.zip'] })
+    const listImport = await post(ROUTES.fsListDirs, { dir: browseRoot, includeExtensions: ['.md', '.csv', '.zip'] })
     assert.equal(listImport.res.status, 200)
     assert.deepEqual(
       listImport.json.value.entries.map(e => ({ name: e.name, kind: e.kind })),
@@ -297,6 +347,7 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
         { name: 'alpha', kind: 'dir' },
         { name: 'archive.zip', kind: 'file' },
         { name: 'notes.md', kind: 'file' },
+        { name: 'table.csv', kind: 'file' },
       ],
     )
 

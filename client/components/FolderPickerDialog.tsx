@@ -18,8 +18,8 @@ interface FolderPickerDialogProps {
   onClose: () => void
 }
 
-const IMPORT_EXTENSIONS = ['.md', '.markdown', '.zip']
-const IMPORT_FILE_RE = /\.(?:md|markdown|zip)$/i
+const IMPORT_EXTENSIONS = ['.md', '.markdown', '.csv', '.zip']
+const IMPORT_FILE_RE = /\.(?:md|markdown|csv|zip)$/i
 
 function initialDirForMode(raw: string | undefined, selectionMode: 'folder' | 'import'): string | undefined {
   const trimmed = raw?.trim()
@@ -465,7 +465,7 @@ export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element 
                   <span className="mn-fp-item-name">{entry.name}</span>
                   {isFile && (
                     <span className="mn-fp-item-meta">
-                      {isZip ? 'ZIP' : 'MD'}
+                      {isZip ? 'ZIP' : /\.csv$/i.test(entry.name) ? 'CSV' : 'MD'}
                       {typeof entry.size === 'number' ? ` · ${formatBytes(entry.size)}` : ''}
                     </span>
                   )}

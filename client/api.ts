@@ -37,6 +37,7 @@ export interface SyncMirrorResult {
 export interface ImportMarkdownResult {
   sourceKind?: 'file' | 'folder' | 'zip'
   importedPages: number
+  importedDatabases?: number
   assetsImported: number
   skipped: number
 }
@@ -260,6 +261,53 @@ export const notionApi = {
 
   importMarkdown(input: { spaceId: string; parentId?: string | null; sourcePath?: string; sourceDir?: string }) {
     return postEnvelope<ImportMarkdownResult>('/api/dsh-my-notion/portability/import', input)
+  },
+
+  async importMarkdownUpload(input: {
+    spaceId: string
+    parentId?: string | null
+    filename: string
+    kind: 'zip' | 'file' | 'folder'
+    bytes: Uint8Array
+  }): Promise<ApiEnvelope<ImportMarkdownResult>> {
+    try {
+      const params = new URLSearchParams({
+        spaceId: input.spaceId,
+        filename: input.filename,
+        kind: input.kind,
+      })
+      if (input.parentId) params.set('parentId', input.parentId)
+      const payload = new Uint8Array(input.bytes.byteLength)
+      payload.set(input.bytes)
+      const res = await fetch(`/api/dsh-my-notion/portability/import-upload?${params.toString()}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: new Blob([payload], { type: 'application/octet-stream' }),
+      })
+      const envelope = await res.json().catch(() => null)
+      if (!envelope || typeof envelope !== 'object') {
+        return { ok: false, error: { code: 'invalid-response', message: `HTTP ${res.status}` } }
+      }
+      if (envelope.ok) {
+        return { ok: true, value: envelope.value as ImportMarkdownResult }
+      }
+      const error = (envelope as { error?: { code?: unknown; message?: unknown } }).error
+      return {
+        ok: false,
+        error: {
+          code: typeof error?.code === 'string' ? error.code : 'request-failed',
+          message: typeof error?.message === 'string' ? error.message : `HTTP ${res.status}`,
+        },
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: {
+          code: 'network-error',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      }
+    }
   },
 
   createBackup(input: { targetDir: string }) {

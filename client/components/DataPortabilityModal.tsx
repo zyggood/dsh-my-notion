@@ -1,13 +1,14 @@
 /**
- * Standalone data portability modal: Markdown export, one-way folder mirror,
- * Markdown import, and SQLite backup/restore inspection.
+ * Standalone data portability modal: Markdown export (ZIP / subfolder),
+ * Markdown import (drag-and-drop or local path), and SQLite backup creation.
  */
 import React, { useEffect, useRef, useState } from 'react'
 
+import { collectDroppedImport, collectFilesFromInput, type DroppedImport } from '../lib/store-zip'
 import type { SpaceItem, TFn } from '../types'
 import { FolderPickerDialog } from './FolderPickerDialog'
 
-type PortabilityTab = 'export' | 'mirror' | 'import' | 'backup'
+type PortabilityTab = 'export' | 'import' | 'backup'
 type ExportScope = 'page' | 'space' | 'all'
 type ExportFormat = 'zip' | 'folder'
 
@@ -63,8 +64,14 @@ interface DataPortabilityModalProps {
   t: TFn
   onClose: () => void
   onExport: (opts: any) => Promise<any>
-  onSyncMirror: (opts: any) => Promise<any>
   onImportMarkdown: (opts: any) => Promise<any>
+  onImportUpload: (opts: {
+    spaceId: string
+    parentId?: string | null
+    filename: string
+    kind: 'zip' | 'file' | 'folder'
+    bytes: Uint8Array
+  }) => Promise<any>
   onCreateBackup: (opts: any) => Promise<any>
 }
 
@@ -74,7 +81,7 @@ interface ResultView {
   lines: string[]
 }
 
-const TAB_ORDER: PortabilityTab[] = ['export', 'mirror', 'import', 'backup']
+const TAB_ORDER: PortabilityTab[] = ['export', 'import', 'backup']
 
 function errorMessage(error: unknown): string {
   if (typeof error === 'string') return error
@@ -98,8 +105,8 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     t,
     onClose,
     onExport,
-    onSyncMirror,
     onImportMarkdown,
+    onImportUpload,
     onCreateBackup,
   } = props
 
@@ -118,12 +125,17 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
   const [importSpaceId, setImportSpaceId] = useState(activeSpaceId ?? spaces[0]?.id ?? '')
   const [dirByTab, setDirByTab] = useState<Record<PortabilityTab, string>>(() => ({
     export: readSavedDir('export'),
-    mirror: readSavedDir('mirror'),
     import: readSavedDir('import'),
     backup: readSavedDir('backup'),
   }))
   const [pickerOpen, setPickerOpen] = useState(false)
   const pickerClosedAtRef = useRef(0)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const dragDepthRef = useRef(0)
+  const [droppedItem, setDroppedItem] = useState<DroppedImport | null>(null)
+  const [isDragging, setIsDragging] = useState(false)
+  const [dropParsing, setDropParsing] = useState(false)
+  const [dropError, setDropError] = useState<string | null>(null)
   const [includeAssets, setIncludeAssets] = useState(true)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<ResultView | null>(null)
@@ -132,6 +144,10 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
   const setCurrentDir = (nextDir: string) => {
     setDirByTab(prev => ({ ...prev, [tab]: nextDir }))
     writeSavedDir(tab, nextDir.trim())
+    if (tab === 'import' && nextDir.trim()) {
+      setDroppedItem(null)
+      setDropError(null)
+    }
     setResult(null)
   }
 
@@ -156,6 +172,9 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     if (busy) return
     setTab(nextTab)
     setResult(null)
+    setDropError(null)
+    dragDepthRef.current = 0
+    setIsDragging(false)
   }
 
   const scopeReady = scope === 'all'
@@ -163,18 +182,17 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     || (scope === 'space' && Boolean(activeSpaceId))
 
   const actionDisabled = busy
-    || !currentDir.trim()
-    || (tab === 'export' || tab === 'mirror' ? !scopeReady : false)
+    || dropParsing
+    || (tab === 'import' ? !importSpaceId || (!droppedItem && !currentDir.trim()) : !currentDir.trim())
+    || (tab === 'export' ? !scopeReady : false)
 
   const describeSuccess = (activeTab: PortabilityTab, value: any): ResultView => {
     const lines: string[] = []
     const summary = activeTab === 'export'
       ? text('port.exportSuccess', 'Export complete')
-      : activeTab === 'mirror'
-        ? text('port.mirrorSuccess', 'Mirror synchronized')
-        : activeTab === 'import'
-          ? text('port.importSuccess', 'Markdown imported')
-          : text('port.backupSuccess', 'Backup created')
+      : activeTab === 'import'
+        ? text('port.importSuccess', 'Markdown imported')
+        : text('port.backupSuccess', 'Backup created')
 
     if (activeTab === 'export' && value) {
       lines.push(text('port.pagesExported', 'Pages') + `: ${Number(value.pagesExported ?? 0)}`)
@@ -186,13 +204,11 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
       }
       if (value.outputPath) lines.push(String(value.outputPath))
       else if (value.targetDir) lines.push(String(value.targetDir))
-    } else if (activeTab === 'mirror' && value) {
-      lines.push(text('port.mirrorWritten', 'Written') + `: ${Number(value.written ?? 0)}`)
-      lines.push(text('port.mirrorUnchanged', 'Unchanged') + `: ${Number(value.unchanged ?? 0)}`)
-      lines.push(text('port.mirrorPruned', 'Pruned') + `: ${Number(value.pruned ?? 0)}`)
-      if (value.manifestPath) lines.push(String(value.manifestPath))
     } else if (activeTab === 'import' && value) {
       lines.push(text('port.pagesImported', 'Imported pages') + `: ${Number(value.importedPages ?? 0)}`)
+      if (Number(value.importedDatabases ?? 0) > 0) {
+        lines.push(text('port.databasesImported', 'Databases imported') + `: ${Number(value.importedDatabases ?? 0)}`)
+      }
       lines.push(text('port.assetsImported', 'Imported assets') + `: ${Number(value.assetsImported ?? 0)}`)
       if (value.skipped !== undefined) lines.push(text('port.skipped', 'Skipped') + `: ${Number(value.skipped ?? 0)}`)
     } else if (activeTab === 'backup' && value) {
@@ -206,7 +222,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
   }
 
   const runAction = async () => {
-    if (busy || Date.now() - pickerClosedAtRef.current < 300) return
+    if (busy || dropParsing || Date.now() - pickerClosedAtRef.current < 300) return
     setBusy(true)
     setResult(null)
     try {
@@ -220,19 +236,20 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
           includeAssets,
           format: exportFormat,
         })
-      } else if (tab === 'mirror') {
-        response = await onSyncMirror({
-          scope,
-          ...(scope === 'page' ? { pageId: activePageId } : {}),
-          ...(scope === 'space' ? { spaceId: activeSpaceId } : {}),
-          targetDir: currentDir.trim(),
-          includeAssets,
-        })
       } else if (tab === 'import') {
-        response = await onImportMarkdown({
-          spaceId: importSpaceId,
-          sourcePath: currentDir.trim(),
-        })
+        if (droppedItem) {
+          response = await onImportUpload({
+            spaceId: importSpaceId,
+            filename: droppedItem.filename,
+            kind: droppedItem.kind,
+            bytes: droppedItem.bytes,
+          })
+        } else {
+          response = await onImportMarkdown({
+            spaceId: importSpaceId,
+            sourcePath: currentDir.trim(),
+          })
+        }
       } else {
         response = await onCreateBackup({ targetDir: currentDir.trim() })
       }
@@ -265,7 +282,6 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
 
   const tabLabel = (item: PortabilityTab): string => {
     if (item === 'export') return text('port.tabExport', '导出 Markdown')
-    if (item === 'mirror') return text('port.tabMirror', '本地镜像')
     if (item === 'import') return text('port.tabImport', '导入 Markdown')
     return text('port.tabBackup', '创建备份')
   }
@@ -273,23 +289,54 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
   const actionLabel = (): string => {
     if (busy) return text('port.working', '处理中…')
     if (tab === 'export') return text('port.exportAction', '开始导出')
-    if (tab === 'mirror') return text('port.mirrorAction', '同步镜像')
     if (tab === 'import') return text('port.importAction', '开始导入')
     return text('port.backupAction', '创建备份')
   }
 
   const againLabel = (): string => {
     if (tab === 'export') return text('port.exportAgain', '再次导出')
-    if (tab === 'mirror') return text('port.mirrorAgain', '再次同步')
     if (tab === 'import') return text('port.importAgain', '继续导入')
     return text('port.backupAgain', '再次备份')
   }
 
-  const actionReady = tab === 'import'
-    ? Boolean(currentDir.trim() && importSpaceId)
-    : tab === 'backup'
-      ? Boolean(currentDir.trim())
-      : actionDisabled === false
+  const actionReady = actionDisabled === false
+
+  const applyCollectedDrop = async (promise: Promise<DroppedImport | null>) => {
+    setDropParsing(true)
+    setDropError(null)
+    setResult(null)
+    try {
+      const collected = await promise
+      if (!collected) {
+        setDropError(text('port.dropUnsupported', '未找到可导入的 .md 文件或 .zip 压缩包。'))
+        return
+      }
+      setDroppedItem(collected)
+    } catch (error) {
+      setDropError(errorMessage(error))
+    } finally {
+      setDropParsing(false)
+    }
+  }
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    dragDepthRef.current = 0
+    setIsDragging(false)
+    if (busy || dropParsing) return
+    void applyCollectedDrop(collectDroppedImport(event.dataTransfer))
+  }
+
+  const describeDroppedMeta = (item: DroppedImport): string => {
+    const size = formatBytes(item.sizeBytes)
+    if (item.kind === 'folder') {
+      const template = text('port.dropFolderMeta', '文件夹 · {md} 篇文档，{img} 张图片')
+      return `${template.replace('{md}', String(item.markdownCount ?? 0)).replace('{img}', String(item.assetCount ?? 0))} · ${size}`
+    }
+    if (item.kind === 'zip') return `ZIP · ${size}`
+    return `Markdown · ${size}`
+  }
 
   return (
     <div
@@ -340,7 +387,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
         </div>
 
         <div className="mn-port-body">
-          {(tab === 'export' || tab === 'mirror') && (
+          {tab === 'export' && (
             <section className="mn-port-section">
               <label className="mn-port-label">{text('port.scope', '范围')}</label>
               <div className="mn-port-scopes">
@@ -443,10 +490,109 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
             </section>
           )}
 
+          {tab === 'import' && (
+            <section className="mn-port-section">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".md,.markdown,.csv,.zip"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(event) => {
+                  const files = event.target.files
+                  if (files && files.length > 0) {
+                    void applyCollectedDrop(collectFilesFromInput(files))
+                  }
+                  event.target.value = ''
+                }}
+              />
+              <div
+                className={`mn-port-dropzone${isDragging ? ' is-dragging' : ''}${droppedItem ? ' has-file' : ''}`}
+                role="button"
+                tabIndex={busy ? -1 : 0}
+                onClick={() => {
+                  if (!busy && !dropParsing && !droppedItem) fileInputRef.current?.click()
+                }}
+                onKeyDown={(event) => {
+                  if ((event.key === 'Enter' || event.key === ' ') && !busy && !dropParsing && !droppedItem) {
+                    event.preventDefault()
+                    fileInputRef.current?.click()
+                  }
+                }}
+                onDragEnter={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  dragDepthRef.current += 1
+                  setIsDragging(true)
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  event.dataTransfer.dropEffect = 'copy'
+                  if (!isDragging) setIsDragging(true)
+                }}
+                onDragLeave={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+                  if (dragDepthRef.current === 0) setIsDragging(false)
+                }}
+                onDrop={handleDrop}
+              >
+                {dropParsing ? (
+                  <div className="mn-port-drop-title">{text('port.dropReading', '正在读取文件…')}</div>
+                ) : droppedItem ? (
+                  <div className="mn-port-staged">
+                    <span className="mn-port-staged-icon" aria-hidden="true">
+                      {droppedItem.kind === 'folder' ? '📁' : droppedItem.kind === 'zip' ? '🗜' : '📄'}
+                    </span>
+                    <div className="mn-port-staged-info">
+                      <div className="mn-port-staged-name">{droppedItem.label}</div>
+                      <div className="mn-port-staged-meta">{describeDroppedMeta(droppedItem)}</div>
+                    </div>
+                    {!busy && (
+                      <button
+                        type="button"
+                        className="mn-port-staged-clear"
+                        aria-label={text('port.dropClear', '移除已选文件')}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          setDroppedItem(null)
+                          setDropError(null)
+                          setResult(null)
+                        }}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="mn-port-drop-icon" aria-hidden="true">
+                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 16V4m0 0-4 4m4-4 4 4" />
+                        <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                      </svg>
+                    </div>
+                    <div className="mn-port-drop-title">
+                      {isDragging
+                        ? text('port.dropActive', '松开即可载入')
+                        : text('port.dropTitle', '将 .zip 压缩包、文件夹或 .md 文件拖到这里')}
+                    </div>
+                    <div className="mn-port-drop-sub">
+                      {text('port.dropSubtitle', '或点击选择文件（兼容 Notion 导出包，自动还原父子页面与本地图片）')}
+                    </div>
+                  </>
+                )}
+              </div>
+              {dropError && <div className="mn-port-drop-error">{dropError}</div>}
+            </section>
+          )}
+
           <section className="mn-port-section">
             <label className="mn-port-label" htmlFor="mn-port-dir-input">
               {tab === 'import'
-                ? text('port.sourceAny', 'Markdown 来源（文件 / 文件夹 / ZIP）')
+                ? text('port.dropOrPath', '或从本机路径选择')
                 : text('port.targetDir', '目标文件夹')}
             </label>
             <div className="mn-port-dir-row">
@@ -497,13 +643,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
             </div>
           )}
 
-          {tab === 'import' && (
-            <div className="mn-port-hint">
-              {text('port.importHint', '支持单个 .md 文件、本地文件夹及 .zip 压缩包（兼容 Notion 导出包，自动还原父子页面与本地图片）。')}
-            </div>
-          )}
-
-          {(tab === 'export' || tab === 'mirror') && (
+          {tab === 'export' && (
             <label className="mn-port-check">
               <input
                 type="checkbox"
@@ -514,17 +654,8 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
                 }}
                 disabled={busy}
               />
-              <span>{text('port.includeAssets', '同时导出/镜像图片资源')}</span>
+              <span>{text('port.includeAssets', '同时导出图片资源')}</span>
             </label>
-          )}
-
-          {tab === 'mirror' && (
-            <div className="mn-port-hint">
-              {text(
-                'port.mirrorHint',
-                '只会删除或覆盖由 My Notion 清单记录的文件；镜像目录中的其他文件不会被动。',
-              )}
-            </div>
           )}
 
           {tab === 'backup' && (
@@ -798,6 +929,99 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
           border-color: var(--dsw-alias-text-primary, #1f2937);
           background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.06));
           font-weight: 600;
+        }
+        .mn-port-dropzone {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          padding: 20px 16px;
+          border-radius: 12px;
+          border: 1.5px dashed var(--dsw-alias-line-l1, rgba(15, 23, 42, 0.22));
+          background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.025));
+          text-align: center;
+          cursor: pointer;
+          transition: border-color 140ms ease, background 140ms ease;
+        }
+        .mn-port-dropzone:hover:not(.has-file) {
+          border-color: var(--dsw-alias-state-business-primary, #4f46e5);
+          background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 5%, transparent);
+        }
+        .mn-port-dropzone.is-dragging {
+          border-color: var(--dsw-alias-state-business-primary, #4f46e5);
+          border-style: solid;
+          background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 10%, transparent);
+        }
+        .mn-port-dropzone.has-file {
+          padding: 12px 14px;
+          border-style: solid;
+          border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 45%, transparent);
+          background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4f46e5) 6%, transparent);
+          cursor: default;
+        }
+        .mn-port-drop-icon {
+          display: inline-flex;
+          color: var(--dsw-alias-label-tertiary, #64748b);
+        }
+        .mn-port-drop-title {
+          font-size: 13px;
+          font-weight: 600;
+        }
+        .mn-port-drop-sub {
+          font-size: 12px;
+          opacity: 0.62;
+          line-height: 1.45;
+        }
+        .mn-port-drop-error {
+          font-size: 12px;
+          color: #dc2626;
+        }
+        .mn-port-staged {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          text-align: left;
+        }
+        .mn-port-staged-icon {
+          font-size: 22px;
+          line-height: 1;
+          flex-shrink: 0;
+        }
+        .mn-port-staged-info {
+          flex: 1;
+          min-width: 0;
+        }
+        .mn-port-staged-name {
+          font-size: 13px;
+          font-weight: 650;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .mn-port-staged-meta {
+          font-size: 11.5px;
+          opacity: 0.68;
+          margin-top: 2px;
+        }
+        .mn-port-staged-clear {
+          flex-shrink: 0;
+          width: 26px;
+          height: 26px;
+          border: 0;
+          border-radius: 6px;
+          background: transparent;
+          color: inherit;
+          opacity: 0.6;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .mn-port-staged-clear:hover {
+          opacity: 1;
+          background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.08));
         }
         .mn-port-check {
           display: flex;

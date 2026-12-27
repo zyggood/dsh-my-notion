@@ -1121,27 +1121,41 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     }
   }
 
+  const refreshAfterImport = useCallback(async () => {
+    try {
+      // Refresh the shell lists so imported pages show up immediately; the
+      // existing onTreeSync effect then republishes them to FooterTreeStore.
+      const [data, dbList] = await Promise.all([
+        notionApi.bootstrap(),
+        dbApi.list().catch(() => [] as DatabaseListItem[]),
+      ])
+      setSpaces(data.spaces)
+      setPages(data.pages)
+      setWorkspaces(data.workspaces)
+      setActiveHints(data.activeWorkspaceHints)
+      setAvailableDatabases(dbList)
+    } catch {
+      // The import already succeeded; a refresh hiccup must not report failure.
+    }
+  }, [])
+
   const handleImportMarkdown = useCallback(async (opts: any) => {
     const res = await notionApi.importMarkdown(opts)
-    if (res.ok) {
-      try {
-        // Refresh the shell lists so imported pages show up immediately; the
-        // existing onTreeSync effect then republishes them to FooterTreeStore.
-        const [data, dbList] = await Promise.all([
-          notionApi.bootstrap(),
-          dbApi.list().catch(() => [] as DatabaseListItem[]),
-        ])
-        setSpaces(data.spaces)
-        setPages(data.pages)
-        setWorkspaces(data.workspaces)
-        setActiveHints(data.activeWorkspaceHints)
-        setAvailableDatabases(dbList)
-      } catch {
-        // The import already succeeded; a refresh hiccup must not report failure.
-      }
-    }
+    if (res.ok) await refreshAfterImport()
     return res
-  }, [])
+  }, [refreshAfterImport])
+
+  const handleImportUpload = useCallback(async (opts: {
+    spaceId: string
+    parentId?: string | null
+    filename: string
+    kind: 'zip' | 'file' | 'folder'
+    bytes: Uint8Array
+  }) => {
+    const res = await notionApi.importMarkdownUpload(opts)
+    if (res.ok) await refreshAfterImport()
+    return res
+  }, [refreshAfterImport])
 
   const handleDeleteSpace = async (space: SpaceItem) => {
     try {
@@ -1477,8 +1491,8 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
           t={t}
           onClose={() => setPortabilityOpen(false)}
           onExport={opts => notionApi.exportFolder(opts)}
-          onSyncMirror={opts => notionApi.syncMirror(opts)}
           onImportMarkdown={handleImportMarkdown}
+          onImportUpload={handleImportUpload}
           onCreateBackup={opts => notionApi.createBackup(opts)}
         />
       )}

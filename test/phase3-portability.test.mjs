@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { createBackup, inspectBackup, validateBackupIntegrity } from '../lib/backup.js'
 import { exportToFolder, sanitizeSegment, syncMirror } from '../lib/export-mirror.js'
-import { importMarkdownFolder, markdownToDoc, parseFrontmatter } from '../lib/import-markdown.js'
+import { importMarkdownBuffer, importMarkdownFolder, markdownToDoc, parseFrontmatter } from '../lib/import-markdown.js'
 import { createNotionStore } from '../lib/store.js'
 import { createZipBuffer, readZipBuffer } from '../lib/zip.js'
 
@@ -880,6 +880,193 @@ describe('importMarkdownFolder', () => {
     assert.equal(plan.parentId, null)
     assert.equal(sub.parentId, plan.id)
     assert.equal(pages.some(p => p.title === 'MediaOnlyFolder'), false)
+  })
+})
+
+describe('importMarkdownBuffer', () => {
+  it('imports ZIP buffer, folder bundle ZIP buffer, and single .md buffer', () => {
+    const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 51, 52, 53])
+    const saved = store.saveAsset(png, 'image/png')
+    assert.equal(saved.ok, true)
+    const srcSpace = store.createSpace({ name: 'BufSrc', icon: '📤' })
+    const parent = store.createPage({
+      spaceId: srcSpace.id,
+      title: 'Buffer Parent',
+      contentJson: makeDoc([
+        { type: 'paragraph', content: [{ type: 'text', text: 'Buffer body' }] },
+        { type: 'image', attrs: { src: `/api/dsh-my-notion/asset?id=${saved.value.assetId}`, alt: 'img' } },
+      ]),
+    })
+    store.createPage({
+      spaceId: srcSpace.id,
+      parentId: parent.id,
+      title: 'Buffer Child',
+      contentJson: textDoc('Child text'),
+    })
+
+    const outDir = path.join(tmpRoot, 'buf-export')
+    const exported = exportToFolder(store, {
+      scope: 'page',
+      pageId: parent.id,
+      targetDir: outDir,
+      includeAssets: true,
+      format: 'zip',
+    })
+    assert.equal(exported.ok, true)
+    const zipBytes = readFileSync(exported.value.outputPath)
+
+    const zipTarget = store.createSpace({ name: 'BufZipTarget', icon: '📥' })
+    const zipRes = importMarkdownBuffer(store, {
+      spaceId: zipTarget.id,
+      filename: 'Buffer Parent.zip',
+      kind: 'zip',
+      buffer: zipBytes,
+    })
+    assert.equal(zipRes.ok, true)
+    assert.equal(zipRes.value.sourceKind, 'zip')
+    assert.equal(zipRes.value.importedPages, 2)
+    assert.equal(zipRes.value.assetsImported, 1)
+    const zipPages = store.listPagesMeta({ spaceId: zipTarget.id })
+    assert.equal(zipPages.length, 2)
+    assert.equal(zipPages.find(p => p.title === 'Buffer Child').parentId, zipPages.find(p => p.title === 'Buffer Parent').id)
+
+    const folderTarget = store.createSpace({ name: 'BufFolderTarget', icon: '📁' })
+    const folderRes = importMarkdownBuffer(store, {
+      spaceId: folderTarget.id,
+      filename: 'dropped-folder.zip',
+      kind: 'folder',
+      buffer: zipBytes,
+    })
+    assert.equal(folderRes.ok, true)
+    assert.equal(folderRes.value.sourceKind, 'folder')
+    assert.equal(folderRes.value.importedPages, 2)
+
+    const mdTarget = store.createSpace({ name: 'BufMdTarget', icon: '📄' })
+    const mdRes = importMarkdownBuffer(store, {
+      spaceId: mdTarget.id,
+      filename: 'Standalone Buffer.md',
+      kind: 'file',
+      buffer: Buffer.from('Hello buffer markdown\n', 'utf8'),
+    })
+    assert.equal(mdRes.ok, true)
+    assert.equal(mdRes.value.sourceKind, 'file')
+    assert.equal(mdRes.value.importedPages, 1)
+    assert.equal(store.listPagesMeta({ spaceId: mdTarget.id })[0].title, 'Standalone Buffer')
+  })
+
+  it('rejects empty buffers and unsupported filenames', () => {
+    const space = store.createSpace({ name: 'BufErr', icon: '⚠️' })
+    assert.equal(importMarkdownBuffer(store, { spaceId: space.id, filename: 'a.md', buffer: Buffer.alloc(0) }).ok, false)
+    assert.equal(importMarkdownBuffer(store, { spaceId: space.id, filename: 'a.txt', buffer: Buffer.from('x') }).error.code, 'unsupported-source')
+  })
+
+  it('imports exported database ZIP back as a real database without duplicate stub page', () => {
+    const srcSpace = store.createSpace({ name: 'CsvSrc', icon: '🗃️' })
+    const created = store.createDatabase({ spaceId: srcSpace.id, title: 'Roadmap DB', icon: '📊', template: 'blank' })
+    assert.equal(created.ok, true)
+    store.createDatabaseRow({
+      databaseId: created.value.database.id,
+      title: 'Alpha, "One"',
+      properties: { text: 'First\nLine', done: true },
+    })
+    store.createDatabaseRow({
+      databaseId: created.value.database.id,
+      title: 'Beta',
+      properties: { text: 'Second', done: false },
+    })
+
+    const outDir = path.join(tmpRoot, 'csv-rt')
+    const exported = exportToFolder(store, {
+      scope: 'space',
+      spaceId: srcSpace.id,
+      targetDir: outDir,
+      includeAssets: false,
+      format: 'zip',
+    })
+    assert.equal(exported.ok, true)
+
+    const dstSpace = store.createSpace({ name: 'CsvDst', icon: '📥' })
+    const imported = importMarkdownFolder(store, { spaceId: dstSpace.id, sourcePath: exported.value.outputPath })
+    assert.equal(imported.ok, true)
+    assert.equal(imported.value.importedDatabases, 1)
+    assert.equal(imported.value.importedPages, 1)
+
+    const pages = store.listPagesMeta({ spaceId: dstSpace.id, includeInlineDatabases: true })
+    assert.equal(pages.length, 1)
+    assert.equal(pages[0].kind, 'database')
+    assert.equal(pages[0].title, 'Roadmap DB')
+    assert.equal(pages[0].icon, '📊')
+
+    const dbSummary = store.listDatabases().find(d => d.pageId === pages[0].id)
+    assert.ok(dbSummary)
+    const queried = store.queryDatabase({ databaseId: dbSummary.id })
+    assert.equal(queried.ok, true)
+    assert.equal(queried.value.totalCount, 2)
+    const doneProp = queried.value.database.properties.find(p => p.name === 'Done')
+    assert.equal(doneProp.type, 'checkbox')
+    const rowAlpha = queried.value.rows.find(r => r.title === 'Alpha, "One"')
+    assert.ok(rowAlpha)
+    assert.equal(rowAlpha.properties[doneProp.id], true)
+    const textProp = queried.value.database.properties.find(p => p.name === 'Text')
+    assert.equal(rowAlpha.properties[textProp.id], 'First\nLine')
+  })
+
+  it('imports standalone CSV with type inference and Notion-style row Markdown bodies', () => {
+    const space = store.createSpace({ name: 'CsvStandalone', icon: '📑' })
+    const csv = [
+      '\uFEFFName,Score,Done,Link,Due',
+      'Task One,95,true,https://example.com,2026-12-27',
+      'Task Two,42.5,false,https://openai.com,2026-12-30',
+    ].join('\r\n')
+
+    const res = importMarkdownBuffer(store, {
+      spaceId: space.id,
+      filename: 'Scores.csv',
+      kind: 'file',
+      buffer: Buffer.from(csv, 'utf8'),
+    })
+    assert.equal(res.ok, true)
+    assert.equal(res.value.importedDatabases, 1)
+    assert.equal(res.value.importedPages, 1)
+    const dbPage = store.listPagesMeta({ spaceId: space.id, includeInlineDatabases: true })[0]
+    const db = store.getDatabase(store.listDatabases().find(d => d.pageId === dbPage.id).id)
+    const typeByName = Object.fromEntries(db.properties.map(p => [p.name, p.type]))
+    assert.deepEqual(typeByName, {
+      Name: 'title',
+      Score: 'number',
+      Done: 'checkbox',
+      Link: 'url',
+      Due: 'date',
+    })
+
+    // Notion-style ZIP with CSV + sibling folder containing per-row .md body.
+    const uuid = '0123456789abcdef0123456789abcdef'
+    const notionCsv = Buffer.from('Name,Done\r\nAlpha,true\r\nBeta,false\r\n', 'utf8')
+    const notionZip = createZipBuffer([
+      { name: `Tasks ${uuid}.csv`, data: notionCsv },
+      { name: `Tasks ${uuid}/Alpha ${uuid}.md`, data: Buffer.from('# Alpha\n\nDetailed Alpha body.\n', 'utf8') },
+      { name: `Tasks ${uuid}/Extra Note ${uuid}.md`, data: Buffer.from('# Extra Note\n\nNot a row.\n', 'utf8') },
+    ])
+    const notionSpace = store.createSpace({ name: 'NotionCsv', icon: '🗂️' })
+    const nRes = importMarkdownBuffer(store, {
+      spaceId: notionSpace.id,
+      filename: 'notion.zip',
+      kind: 'zip',
+      buffer: notionZip,
+    })
+    assert.equal(nRes.ok, true)
+    assert.equal(nRes.value.importedDatabases, 1)
+    const nPages = store.listPagesMeta({ spaceId: notionSpace.id, includeInlineDatabases: true })
+    const nDbPage = nPages.find(p => p.kind === 'database')
+    assert.ok(nDbPage)
+    assert.equal(nDbPage.title, 'Tasks')
+    assert.ok(nPages.some(p => p.title === 'Extra Note' && p.parentId === nDbPage.id))
+    const nDbId = store.listDatabases().find(d => d.pageId === nDbPage.id).id
+    const nRows = store.queryDatabase({ databaseId: nDbId }).value.rows
+    const alphaRow = nRows.find(r => r.title === 'Alpha')
+    assert.ok(alphaRow)
+    const alphaPageId = alphaRow.pageId ?? alphaRow.id
+    assert.ok(JSON.stringify(store.getPageRaw(alphaPageId).contentJson).includes('Detailed Alpha body.'))
   })
 })
 
