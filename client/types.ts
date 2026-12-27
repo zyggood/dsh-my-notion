@@ -195,9 +195,40 @@ export interface MentionSourceImpl {
   serialize(ref: string, signal: AbortSignal): Promise<string>
 }
 
+export type SidebarMode = 'keep' | 'replace'
+
+export interface SidebarModeStore {
+  get(): SidebarMode
+  set(next: SidebarMode): void
+  toggle(): SidebarMode
+  subscribe(listener: () => void): () => void
+}
+
+export interface FooterTreeProps {
+  wide?: boolean
+  t: TFn
+  sidebarMode: SidebarModeStore
+  expanded: boolean
+  onExpandedChange: (next: boolean) => void
+  getPanelActive: () => boolean
+  subscribePanelActive: (listener: () => void) => () => void
+  getTreeSync: () => FooterTreeSnapshot | null
+  subscribeTreeSync: (listener: () => void) => () => void
+  initialCreatePos?: { top: number; left: number } | null
+  onConsumeInitialCreatePos?: () => void
+  onSelectPage: (pageId: string) => void
+  onOpenSearch: () => void
+  onOpenPanel: () => void
+  onOpenPortability: () => void
+  onOpenTrash: () => void
+  onPagesTrashed?: (trashedIds: readonly string[]) => void
+}
+
 export interface EditorChunkModule {
   Workspace: (props: EditorWorkspaceProps) => JSX.Element
   QuickSwitcher: (props: QuickSwitcherProps) => JSX.Element
+  PluginSettings: (props: { t: TFn; sidebarMode: SidebarModeStore }) => JSX.Element
+  SidebarFooterTree: (props: FooterTreeProps) => JSX.Element | null
   registerFullLocales: (locale: LocaleRegistryLike, namespace?: string) => { t: TFn; dispose: () => void }
   mentionSource: MentionSourceImpl
 }

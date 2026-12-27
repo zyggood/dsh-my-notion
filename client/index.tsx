@@ -6,6 +6,7 @@
  * lazily inside `lib/editor-chunk.js`.
  */
 import { extractPageIdFromRef, matchMyNotionRef } from '../lib/mention-utils.js'
+import { createSidebarModeStore } from '../lib/sidebar-mode.js'
 import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 
 import {
@@ -16,7 +17,6 @@ import {
 } from './chunk-loader'
 import { PanelIcon } from './Icon'
 import { MiniCard } from './MiniCard'
-import { SidebarFooterTree, createFooterTreeStore } from './components/SidebarFooterTree'
 import {
   CLIENT_INJECT,
   EDITOR_LOCALE_NS,
@@ -33,6 +33,7 @@ import type {
   EditorChunkModule,
   FooterTreeSnapshot,
   LocaleRegistryLike,
+  SidebarModeStore,
   SwitcherController,
   TFn,
   WorkspaceIntent,
@@ -316,6 +317,130 @@ function QuickSwitcherOverlay(props: {
   )
 }
 
+function LazySettings(p: { ensureLocales: (m: EditorChunkModule) => TFn; mode: SidebarModeStore }): JSX.Element | null {
+  const { chunk, editorT } = useEditorChunk(p.ensureLocales, true)
+  if (!chunk || !editorT) return null
+  const C = chunk.PluginSettings
+  return <C t={editorT} sidebarMode={p.mode} />
+}
+
+function LazyFooterTree(p: {
+  wide?: boolean
+  t: TFn
+  ensureLocales: (m: EditorChunkModule) => TFn
+  sidebarMode: SidebarModeStore
+  getPanelActive: () => boolean
+  subscribePanelActive: (l: () => void) => () => void
+  getTreeSync: () => FooterTreeSnapshot | null
+  subscribeTreeSync: (l: () => void) => () => void
+  onSelectPage: (id: string) => void
+  onOpenSearch: () => void
+  onOpenPanel: () => void
+  onOpenPortability: () => void
+  onOpenTrash: () => void
+  onPagesTrashed: (ids: readonly string[]) => void
+}): JSX.Element | null {
+  const {
+    wide = true, t, ensureLocales, sidebarMode, getPanelActive, subscribePanelActive,
+    getTreeSync, subscribeTreeSync, onSelectPage, onOpenSearch, onOpenPanel,
+    onOpenPortability, onOpenTrash, onPagesTrashed,
+  } = p
+  const [expanded, setExpanded] = useState(false)
+  const [activated, setActivated] = useState(() => Boolean(getLoadedEditorChunk()))
+  const [mode, setMode] = useState(() => sidebarMode.get())
+  const [panelActive, setPanelActive] = useState(() => getPanelActive())
+  const [pendingCreatePos, setPendingCreatePos] = useState<{ top: number; left: number } | null>(null)
+
+  useEffect(() => sidebarMode.subscribe(() => setMode(sidebarMode.get())), [sidebarMode])
+  useEffect(() => subscribePanelActive(() => setPanelActive(getPanelActive())), [subscribePanelActive, getPanelActive])
+
+  const isReplace = mode === 'replace'
+  const replacing = panelActive && isReplace
+  const effectiveExpanded = replacing || expanded
+  const needChunk = activated || effectiveExpanded || Boolean(pendingCreatePos)
+
+  useEffect(() => {
+    if (needChunk && !activated) setActivated(true)
+  }, [needChunk, activated])
+
+  const { chunk } = useEditorChunk(ensureLocales, needChunk)
+
+  if (!wide) return null
+  if (chunk) {
+    const Tree = chunk.SidebarFooterTree
+    return (
+      <Tree
+        wide={wide}
+        t={t}
+        sidebarMode={sidebarMode}
+        expanded={expanded}
+        onExpandedChange={setExpanded}
+        getPanelActive={getPanelActive}
+        subscribePanelActive={subscribePanelActive}
+        getTreeSync={getTreeSync}
+        subscribeTreeSync={subscribeTreeSync}
+        initialCreatePos={pendingCreatePos}
+        onConsumeInitialCreatePos={() => setPendingCreatePos(null)}
+        onSelectPage={onSelectPage}
+        onOpenSearch={onOpenSearch}
+        onOpenPanel={onOpenPanel}
+        onOpenPortability={onOpenPortability}
+        onOpenTrash={onOpenTrash}
+        onPagesTrashed={onPagesTrashed}
+      />
+    )
+  }
+
+  const openCreate = (anchor: HTMLElement) => {
+    const rect = anchor.getBoundingClientRect()
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - 200))
+    const top = rect.top - 154 >= 8 ? rect.top - 154 : Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 156))
+    setPendingCreatePos({ top, left })
+    setActivated(true)
+  }
+
+  return (
+    <div className={`mn-ft${effectiveExpanded ? ' expanded' : ''}${replacing ? ' replaced' : ''}`}>
+      <div className="mn-ft-head">
+        <button
+          type="button"
+          className="mn-ft-toggle"
+          aria-expanded={effectiveExpanded}
+          aria-label={t('footerTree.toggle')}
+          disabled={replacing}
+          onClick={() => {
+            if (replacing) return
+            setExpanded(v => !v)
+            setActivated(true)
+          }}
+        >
+          <span className="mn-ft-title">{t('panel.title')}</span>
+          {!replacing && <span className="mn-ft-head-chev" aria-hidden="true"><svg width="8" height="8" viewBox="0 0 8 8" className={`mn-ft-arrow${expanded ? ' open' : ''}`}><path d="M2 1.2L6.6 4 2 6.8z" fill="currentColor" /></svg></span>}
+        </button>
+        <div className="mn-ft-actions">
+          <button
+            type="button"
+            className={`mn-ft-act${isReplace ? ' active' : ''}`}
+            title={t(isReplace ? 'footerTree.replaceOff' : 'footerTree.replaceOn')}
+            aria-label={t(isReplace ? 'footerTree.replaceOff' : 'footerTree.replaceOn')}
+            aria-pressed={isReplace}
+            onClick={(e) => { e.stopPropagation(); sidebarMode.toggle() }}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM6.2 3.5v9M8.5 8h2.6M9.8 6.7l1.3 1.3-1.3 1.3" /></svg>
+          </button>
+          <button type="button" className="mn-ft-act" title={t('footerTree.search')} aria-label={t('footerTree.search')} onClick={(e) => { e.stopPropagation(); onOpenSearch() }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L13.5 13.5" /></svg>
+          </button>
+          <button type="button" className="mn-ft-act" title={t('footerTree.newPage')} aria-label={t('footerTree.newPage')} onClick={(e) => { e.stopPropagation(); openCreate(e.currentTarget) }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" /></svg>
+          </button>
+        </div>
+      </div>
+      {effectiveExpanded && <div className="mn-ft-body"><div className="mn-ft-note">{t('footerTree.loading')}</div></div>}
+    </div>
+  )
+}
+
 function SidebarPanelLauncherIcon(props: {
   size?: number
   active?: boolean
@@ -348,12 +473,23 @@ function SidebarPanelLauncherIcon(props: {
 }
 
 function apply(ctx: ClientContext): void {
-  ctx.effect(installStyles, 'my-notion: shell stylesheet')
-  ctx.effect(() => ctx.locale.register(LOCALE_NS, SHELL_DICTS), 'my-notion: shell dictionaries')
+  ctx.effect(installStyles, 'mn:css')
+  ctx.effect(() => ctx.locale.register(LOCALE_NS, SHELL_DICTS), 'mn:i18n')
 
   const t = ctx.locale.bind(LOCALE_NS)
   const switcher = createSwitcherController()
-  const footerTreeStore = createFooterTreeStore()
+  const sidebarMode = createSidebarModeStore()
+  let latestTreeSnap: FooterTreeSnapshot | null = null
+  const treeSyncListeners = new Set<() => void>()
+  const getTreeSync = () => latestTreeSnap
+  const subscribeTreeSync = (listener: () => void) => {
+    treeSyncListeners.add(listener)
+    return () => { treeSyncListeners.delete(listener) }
+  }
+  const publishTreeSync = (snap: FooterTreeSnapshot) => {
+    latestTreeSnap = snap
+    for (const fn of treeSyncListeners) fn()
+  }
 
   let fullLocaleHandle: { t: TFn; dispose: () => void } | null = null
   const ensureLocales = (mod: EditorChunkModule): TFn => {
@@ -370,6 +506,23 @@ function apply(ctx: ClientContext): void {
   const pendingListeners = new Set<() => void>()
   const workspaceIntentListeners = new Set<() => void>()
   const externalTrashListeners = new Set<(trashedIds: readonly string[]) => void>()
+  const panelActiveListeners = new Set<() => void>()
+
+  const getPanelActive = () => isPanelActive(ctx.layout, panelMountedCount > 0)
+  const setRootReplaceAttr = (on: boolean) => {
+    const rootEl = typeof document !== 'undefined' ? document.documentElement : null
+    if (!rootEl?.dataset) return
+    if (on) rootEl.dataset.mnR = '1'
+    else delete rootEl.dataset.mnR
+  }
+  const syncReplaceWs = () => {
+    setRootReplaceAttr(getPanelActive() && sidebarMode.get() === 'replace')
+    for (const fn of panelActiveListeners) fn()
+  }
+  const subscribePanelActive = (listener: () => void) => {
+    panelActiveListeners.add(listener)
+    return () => { panelActiveListeners.delete(listener) }
+  }
 
   const subscribeExternalTrash = (listener: (trashedIds: readonly string[]) => void) => {
     externalTrashListeners.add(listener)
@@ -406,6 +559,7 @@ function apply(ctx: ClientContext): void {
   }
   const onMountChange = (delta: number) => {
     panelMountedCount = Math.max(0, panelMountedCount + delta)
+    syncReplaceWs()
   }
 
   const openPanel = (): void => {
@@ -452,7 +606,18 @@ function apply(ctx: ClientContext): void {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => { window.removeEventListener('keydown', onKeyDown, true) }
-  }, 'my-notion: cmd-shift-k hotkey')
+  }, 'mn:keys')
+
+  ctx.effect(() => {
+    syncReplaceWs()
+    const offMode = sidebarMode.subscribe(syncReplaceWs)
+    const offPanel = ctx.layout.panelInfo?.subscribe?.(syncReplaceWs)
+    return () => {
+      offMode()
+      offPanel?.()
+      setRootReplaceAttr(false)
+    }
+  }, 'mn:ws')
 
   ctx.effect(() => () => {
     cleanupChunkScripts()
@@ -467,7 +632,7 @@ function apply(ctx: ClientContext): void {
     } catch {
       // Ignore layout teardown errors.
     }
-  }, 'my-notion: teardown')
+  }, 'mn:end')
 
   const MainPanel = (): JSX.Element => {
     const [pending, setPending] = useState<string | null>(pendingPageId)
@@ -505,7 +670,7 @@ function apply(ctx: ClientContext): void {
           onClearPendingWorkspaceIntent={clearPendingWorkspaceIntent}
           pendingAction={action}
           onClearPendingAction={clearPendingAction}
-          onTreeSync={snap => footerTreeStore.applySync(snap)}
+          onTreeSync={publishTreeSync}
           subscribeExternalTrash={subscribeExternalTrash}
           hostCtx={ctx}
         />
@@ -524,7 +689,7 @@ function apply(ctx: ClientContext): void {
         onClosePanel={closePanel}
       />
     ),
-  )) as () => void, 'my-notion: sidebar entry')
+  )) as () => void, 'mn:sb')
 
   // 1b. Non-interactive trailing hint inside the active expanded sidebar button
   ctx.effect(() => ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register(
@@ -538,34 +703,46 @@ function apply(ctx: ClientContext): void {
         </span>
       )
     },
-  )) as () => void, 'my-notion: sidebar trailing hint')
+  )) as () => void, 'mn:sbt')
 
   // 2. Main panel -> Immersive single-column Notion workspace
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register(
     { name: 'main', key: PACKAGE_NAME, locale: LOCALE_NS },
     () => <MainPanel />,
-  )) as () => void, 'my-notion: main workspace')
+  )) as () => void, 'mn:main')
 
   // 3. Plugins page summary card
   ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(
     { name: 'plugins.bundle.config', key: PACKAGE_NAME, locale: LOCALE_NS },
-    (props: { view?: 'summary' | 'page' }) => <MiniCard t={t} view={props?.view} open={openPanel} />,
-  )) as () => void, 'my-notion: plugins-page card')
+    (props: { view?: 'summary' | 'page' }) => (
+      <MiniCard
+        t={t}
+        view={props?.view}
+        open={openPanel}
+        renderSettings={() => <LazySettings ensureLocales={ensureLocales} mode={sidebarMode} />}
+      />
+    ),
+  )) as () => void, 'mn:card')
 
   // 4. Quick Switcher overlay
   ctx.effect(() => ctx.slots.inject('shell.overlay', () => ctx.slots.register(
     { name: 'shell.overlay', id: PACKAGE_NAME, locale: LOCALE_NS },
     () => <QuickSwitcherOverlay shellT={t} ensureLocales={ensureLocales} switcher={switcher} openPage={openNotionPage} />,
-  )) as () => void, 'my-notion: quick switcher overlay')
+  )) as () => void, 'mn:qs')
 
   // 5. Collapsible My Notion tree in DSH left sidebar footer (above Settings)
   ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register(
     { name: 'sidebar.footer.action', id: PACKAGE_NAME, order: -10, locale: LOCALE_NS },
     (props: { wide?: boolean }) => (
-      <SidebarFooterTree
+      <LazyFooterTree
         wide={props?.wide}
         t={t}
-        store={footerTreeStore}
+        ensureLocales={ensureLocales}
+        sidebarMode={sidebarMode}
+        getPanelActive={getPanelActive}
+        subscribePanelActive={subscribePanelActive}
+        getTreeSync={getTreeSync}
+        subscribeTreeSync={subscribeTreeSync}
         onSelectPage={openNotionPage}
         onOpenSearch={() => switcher.open()}
         onOpenPanel={openPanel}
@@ -574,7 +751,7 @@ function apply(ctx: ClientContext): void {
         onPagesTrashed={notifyExternalTrash}
       />
     ),
-  )) as () => void, 'my-notion: sidebar footer tree')
+  )) as () => void, 'mn:ft')
 
   // 5. Optional DSH Workspace `...` context menu contribution
   const registerContextMenu = (targetCtx: any) => {

@@ -8,7 +8,15 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { FooterTreeSnapshot, PageMeta, SpaceItem, TFn } from '../types'
+import type { FooterTreeProps, FooterTreeSnapshot, PageMeta, SidebarMode, SpaceItem, TFn } from '../types'
+
+function Ico({ size = 14, d, w = 1.45, children }: { size?: number; d?: string; w?: number; children?: JSX.Element }): JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={w} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {d ? <path d={d} /> : children}
+    </svg>
+  )
+}
 
 function TriangleIcon({ open }: { open: boolean }): JSX.Element {
   return (
@@ -18,42 +26,34 @@ function TriangleIcon({ open }: { open: boolean }): JSX.Element {
   )
 }
 
-function FolderIcon({ open }: { open: boolean }): JSX.Element {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
-      {open
-        ? <path d="M2 4.5V12a1 1 0 0 0 1 1h10l1.2-5H4.2L3 12M2 4.5A1 1 0 0 1 3 3.5h3.2l1.2 1.5H13a1 1 0 0 1 1 1V8" />
-        : <path d="M2 4.5A1 1 0 0 1 3 3.5h3.2l1.2 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z" />}
-    </svg>
-  )
-}
+const FolderIcon = ({ open }: { open: boolean }) => (
+  <Ico d={open ? 'M2 4.5V12a1 1 0 0 0 1 1h10l1.2-5H4.2L3 12M2 4.5A1 1 0 0 1 3 3.5h3.2l1.2 1.5H13a1 1 0 0 1 1 1V8' : 'M2 4.5A1 1 0 0 1 3 3.5h3.2l1.2 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z'} w={1.4} />
+)
 
-function TrashIcon({ size = 14 }: { size?: number }): JSX.Element {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2.8 4.2h10.4M6 4.2V3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.2M4.4 4.2l.6 8.2a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.6-8.2" />
-    </svg>
-  )
-}
+const TrashIcon = ({ size = 14 }: { size?: number }) => (
+  <Ico size={size} d="M2.8 4.2h10.4M6 4.2V3a.8.8 0 0 1 .8-.8h2.4a.8.8 0 0 1 .8.8v1.2M4.4 4.2l.6 8.2a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9l.6-8.2" />
+)
 
-function DataIcon(): JSX.Element {
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <ellipse cx="8" cy="4" rx="5" ry="2" />
-      <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
-    </svg>
-  )
-}
+const DataIcon = () => (
+  <Ico w={1.4}><>
+    <ellipse cx="8" cy="4" rx="5" ry="2" />
+    <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
+  </></Ico>
+)
 
-function PageGlyph({ page }: { page: PageMeta }): JSX.Element {
-  if (page.icon) return <span>{page.icon}</span>
-  return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {page.kind === 'database'
-        ? <path d="M2.5 3.5h11v9h-11zM2.5 6.8h11M6.3 6.8v5.7" />
-        : <path d="M4 2.5h5.5L12.5 5.5v8h-8.5zM6 8h4.5M6 10.5h3" />}
-    </svg>
-  )
+const PageGlyph = ({ page }: { page: PageMeta }) => page.icon
+  ? <span>{page.icon}</span>
+  : <Ico w={1.35} d={page.kind === 'database' ? 'M2.5 3.5h11v9h-11zM2.5 6.8h11M6.3 6.8v5.7' : 'M4 2.5h5.5L12.5 5.5v8h-8.5zM6 8h4.5M6 10.5h3'} />
+
+async function postJson(path: string, body: unknown): Promise<any> {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const json = await res.json().catch(() => null)
+  if (!res.ok || !json?.ok) throw new Error(json?.error?.message || `HTTP ${res.status}`)
+  return json.value
 }
 
 interface FooterTreeState {
@@ -105,21 +105,13 @@ export function createFooterTreeStore(): FooterTreeStore {
       if (state.loading) return
       emit({ loading: true, error: null })
       try {
-        const res = await fetch('/api/dsh-my-notion/bootstrap', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: '{}',
-        })
-        const json = await res.json().catch(() => null)
-        if (!res.ok || !json?.ok) {
-          throw new Error(json?.error?.message || `HTTP ${res.status}`)
-        }
+        const val = await postJson('/api/dsh-my-notion/bootstrap', {})
         emit({
           loaded: true,
           loading: false,
           error: null,
-          spaces: Array.isArray(json.value?.spaces) ? json.value.spaces : [],
-          pages: Array.isArray(json.value?.pages) ? json.value.pages : [],
+          spaces: Array.isArray(val?.spaces) ? val.spaces : [],
+          pages: Array.isArray(val?.pages) ? val.pages : [],
         })
       } catch (err) {
         emit({
@@ -141,21 +133,11 @@ export function createFooterTreeStore(): FooterTreeStore {
     },
     async createPage(spaceId, parentId) {
       try {
-        const res = await fetch('/api/dsh-my-notion/pages/create', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ spaceId, parentId, title: '' }),
-        })
-        const json = await res.json().catch(() => null)
-        if (!res.ok || !json?.ok) {
-          throw new Error(json?.error?.message || `HTTP ${res.status}`)
-        }
-        const page = json.value?.page as PageMeta | undefined
+        const page = (await postJson('/api/dsh-my-notion/pages/create', { spaceId, parentId, title: '' }))?.page as PageMeta | undefined
         if (!page) return null
-        const exists = state.pages.some(p => p.id === page.id)
         emit({
           loaded: true,
-          pages: exists ? state.pages : [...state.pages, page],
+          pages: state.pages.some(p => p.id === page.id) ? state.pages : [...state.pages, page],
           selectedPageId: page.id,
           activeSpaceId: page.spaceId,
         })
@@ -167,21 +149,11 @@ export function createFooterTreeStore(): FooterTreeStore {
     },
     async createDatabase(spaceId, parentId, template) {
       try {
-        const res = await fetch('/api/dsh-my-notion/databases/create', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ spaceId, parentId, template }),
-        })
-        const json = await res.json().catch(() => null)
-        if (!res.ok || !json?.ok) {
-          throw new Error(json?.error?.message || `HTTP ${res.status}`)
-        }
-        const page = json.value?.page as PageMeta | undefined
+        const page = (await postJson('/api/dsh-my-notion/databases/create', { spaceId, parentId, template }))?.page as PageMeta | undefined
         if (!page) return null
-        const exists = state.pages.some(p => p.id === page.id)
         emit({
           loaded: true,
-          pages: exists ? state.pages.map(p => (p.id === page.id ? page : p)) : [...state.pages, page],
+          pages: state.pages.some(p => p.id === page.id) ? state.pages.map(p => (p.id === page.id ? page : p)) : [...state.pages, page],
           selectedPageId: page.id,
           activeSpaceId: page.spaceId,
         })
@@ -193,16 +165,8 @@ export function createFooterTreeStore(): FooterTreeStore {
     },
     async trashPage(pageId) {
       try {
-        const res = await fetch('/api/dsh-my-notion/pages/trash', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ id: pageId }),
-        })
-        const json = await res.json().catch(() => null)
-        if (!res.ok || !json?.ok) {
-          throw new Error(json?.error?.message || `HTTP ${res.status}`)
-        }
-        const trashedIds = Array.isArray(json.value?.trashedIds) ? json.value.trashedIds as string[] : [pageId]
+        const val = await postJson('/api/dsh-my-notion/pages/trash', { id: pageId })
+        const trashedIds = Array.isArray(val?.trashedIds) ? val.trashedIds as string[] : [pageId]
         const removed = new Set(trashedIds)
         emit({
           pages: state.pages.filter(p => !removed.has(p.id)),
@@ -217,28 +181,48 @@ export function createFooterTreeStore(): FooterTreeStore {
   }
 }
 
-interface SidebarFooterTreeProps {
-  wide?: boolean
-  t: TFn
-  store: FooterTreeStore
-  onSelectPage: (pageId: string) => void
-  onOpenSearch: () => void
-  onOpenPanel: () => void
-  onOpenPortability: () => void
-  onOpenTrash: () => void
-  onPagesTrashed?: (trashedIds: readonly string[]) => void
-}
+const sharedFooterTreeStore = createFooterTreeStore()
 
-export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | null {
-  const { wide = true, t, store, onSelectPage, onOpenSearch, onOpenPanel, onOpenPortability, onOpenTrash, onPagesTrashed } = props
-  const [expanded, setExpanded] = useState(false)
+export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
+  const {
+    wide = true, t, sidebarMode, expanded, onExpandedChange,
+    getPanelActive, subscribePanelActive, getTreeSync, subscribeTreeSync,
+    initialCreatePos, onConsumeInitialCreatePos,
+    onSelectPage, onOpenSearch, onOpenPanel, onOpenPortability, onOpenTrash, onPagesTrashed,
+  } = props
+  const store = sharedFooterTreeStore
+  const [mode, setMode] = useState<SidebarMode>(() => sidebarMode.get())
+  const [panelActive, setPanelActive] = useState<boolean>(() => getPanelActive())
   const [snap, setSnap] = useState<FooterTreeState>(() => store.getSnapshot())
   const [expandedSpaces, setExpandedSpaces] = useState<Set<string>>(() => new Set())
   const [expandedPages, setExpandedPages] = useState<Set<string>>(() => new Set())
   const [creating, setCreating] = useState(false)
-  const [createMenu, setCreateMenu] = useState<{ spaceId?: string; top: number; left: number } | null>(null)
+  const [createMenu, setCreateMenu] = useState<{ spaceId?: string; top: number; left: number } | null>(() => (
+    initialCreatePos ? { ...initialCreatePos } : null
+  ))
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+
+  const isReplaceSetting = mode === 'replace'
+  const replacing = panelActive && isReplaceSetting
+  const effectiveExpanded = replacing || expanded
+
+  useEffect(() => sidebarMode.subscribe(() => setMode(sidebarMode.get())), [sidebarMode])
+  useEffect(() => subscribePanelActive(() => setPanelActive(getPanelActive())), [subscribePanelActive, getPanelActive])
+  useEffect(() => {
+    const initial = getTreeSync()
+    if (initial) store.applySync(initial)
+    return subscribeTreeSync(() => {
+      const next = getTreeSync()
+      if (next) store.applySync(next)
+    })
+  }, [getTreeSync, subscribeTreeSync, store])
+  useEffect(() => {
+    if (initialCreatePos) {
+      setCreateMenu({ ...initialCreatePos })
+      onConsumeInitialCreatePos?.()
+    }
+  }, [initialCreatePos, onConsumeInitialCreatePos])
 
   useEffect(() => {
     if (!createMenu) return
@@ -262,10 +246,10 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
 
   // Lazy-fetch bootstrap only on first expand.
   useEffect(() => {
-    if (expanded && !snap.loaded && !snap.loading && !snap.error) {
+    if (effectiveExpanded && !snap.loaded && !snap.loading && !snap.error) {
       void store.refresh()
     }
-  }, [expanded, snap.loaded, snap.loading, snap.error, store])
+  }, [effectiveExpanded, snap.loaded, snap.loading, snap.error, store])
 
   const livePages = useMemo(() => snap.pages.filter(p => !p.isTrashed && !p.databaseId), [snap.pages])
 
@@ -322,13 +306,13 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
 
   // Keep active page visible inside the scrollable footer tree.
   useEffect(() => {
-    if (!expanded || !snap.selectedPageId || !bodyRef.current) return
+    if (!effectiveExpanded || !snap.selectedPageId || !bodyRef.current) return
     const raf = window.requestAnimationFrame(() => {
       const activeEl = bodyRef.current?.querySelector<HTMLElement>('.mn-ft-row.active')
       activeEl?.scrollIntoView({ block: 'nearest' })
     })
     return () => { window.cancelAnimationFrame(raf) }
-  }, [expanded, snap.selectedPageId, snap.pages.length])
+  }, [effectiveExpanded, snap.selectedPageId, snap.pages.length])
 
   const childrenByKey = useMemo(() => {
     const map = new Map<string, PageMeta[]>()
@@ -397,8 +381,8 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
     try {
       const targetSpaceId = await resolveTargetSpaceId(spaceId)
       if (!targetSpaceId) return
-      setExpanded(true)
       setExpandedSpaces(prev => new Set(prev).add(targetSpaceId))
+      onExpandedChange(true)
       if (parentId) {
         setExpandedPages(prev => new Set(prev).add(parentId))
       }
@@ -419,7 +403,7 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
     try {
       const targetSpaceId = await resolveTargetSpaceId(spaceId)
       if (!targetSpaceId) return
-      setExpanded(true)
+      onExpandedChange(true)
       setExpandedSpaces(prev => new Set(prev).add(targetSpaceId))
       const pageId = await store.createDatabase(targetSpaceId, null, template)
       if (pageId) {
@@ -510,19 +494,33 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
   }
 
   return (
-    <div className={`mn-ft${expanded ? ' expanded' : ''}`}>
+    <div className={`mn-ft${effectiveExpanded ? ' expanded' : ''}${replacing ? ' replaced' : ''}`}>
       <div className="mn-ft-head">
         <button
           type="button"
           className="mn-ft-toggle"
-          aria-expanded={expanded}
+          aria-expanded={effectiveExpanded}
           aria-label={t('footerTree.toggle')}
-          onClick={() => setExpanded(v => !v)}
+          disabled={replacing}
+          onClick={() => { if (!replacing) onExpandedChange(!expanded) }}
         >
           <span className="mn-ft-title">{t('panel.title')}</span>
-          <span className="mn-ft-head-chev" aria-hidden="true"><TriangleIcon open={expanded} /></span>
+          {!replacing && <span className="mn-ft-head-chev" aria-hidden="true"><TriangleIcon open={expanded} /></span>}
         </button>
         <div className="mn-ft-actions">
+          <button
+            type="button"
+            className={`mn-ft-act${isReplaceSetting ? ' active' : ''}`}
+            title={t(isReplaceSetting ? 'footerTree.replaceOff' : 'footerTree.replaceOn')}
+            aria-label={t(isReplaceSetting ? 'footerTree.replaceOff' : 'footerTree.replaceOn')}
+            aria-pressed={isReplaceSetting}
+            onClick={(e) => {
+              e.stopPropagation()
+              sidebarMode.toggle()
+            }}
+          >
+            <Ico d="M2.5 3.5h11v9h-11zM6.2 3.5v9M8.5 8h2.6M9.8 6.7l1.3 1.3-1.3 1.3" w={1.45} />
+          </button>
           <button
             type="button"
             className="mn-ft-act"
@@ -533,10 +531,10 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
               onOpenSearch()
             }}
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+            <Ico w={1.6}><>
               <circle cx="7" cy="7" r="4.5" />
               <path d="M10.5 10.5L13.5 13.5" />
-            </svg>
+            </></Ico>
           </button>
           <button
             type="button"
@@ -549,14 +547,12 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
               openCreateMenu(e.currentTarget, undefined)
             }}
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
-              <path d="M8 3.2v9.6M3.2 8h9.6" />
-            </svg>
+            <Ico w={1.7} d="M8 3.2v9.6M3.2 8h9.6" />
           </button>
         </div>
       </div>
 
-      {expanded && (
+      {effectiveExpanded && (
         <div ref={bodyRef} className="mn-ft-body">
           {snap.loading && !snap.loaded && (
             <div className="mn-ft-note">{t('footerTree.loading')}</div>

@@ -14,7 +14,10 @@ export const BOOTSTRAP_URL = '/api/dsh-my-notion/bootstrap'
 
 export interface LayoutLike {
   selectPanel(id: string | null): void
-  panelInfo?: { getSnapshot?: () => { activePanelId?: string | null } | null }
+  panelInfo?: {
+    getSnapshot?: () => { activePanelId?: string | null } | null
+    subscribe?: (listener: () => void) => () => void
+  }
   activePanel?: string | null
   activePanelId?: string | null
   selectedPanel?: string | null

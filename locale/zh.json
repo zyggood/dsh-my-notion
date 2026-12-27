@@ -514,6 +514,14 @@
     "ai.modelFollowDefault": "默认 ({model})",
     "ai.modelFollowDefaultShort": "跟随 DSH 默认",
     "db.aiAutofill.model": "模型",
-    "db.aiAutofill.modelFollowDefault": "跟随 DSH 默认"
+    "db.aiAutofill.modelFollowDefault": "跟随 DSH 默认",
+    "footerTree.replaceOn": "文档模式下用目录树替换工作区",
+    "footerTree.replaceOff": "文档模式下恢复显示工作区",
+    "settings.sidebarMode.title": "文档模式下的左侧栏布局",
+    "settings.sidebarMode.desc": "选择切换到 My Notion 文档模式时左侧边栏的显示方式。",
+    "settings.sidebarMode.keepTitle": "保留工作区（默认）",
+    "settings.sidebarMode.keepDesc": "保持现状：工作区继续显示，My Notion 目录树位于左下角可折叠区。",
+    "settings.sidebarMode.replaceTitle": "用 My Notion 目录树替换工作区",
+    "settings.sidebarMode.replaceDesc": "切换到 My Notion 时彻底隐藏工作区，由 My Notion 目录树自动展开并撑满左侧栏；切回对话后立即恢复工作区。"
   }
 }

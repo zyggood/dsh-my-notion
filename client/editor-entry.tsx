@@ -22,9 +22,11 @@ import { BreadcrumbTrail } from './components/BreadcrumbTrail'
 import { DatabaseView } from './components/DatabaseView'
 import { DataPortabilityModal } from './components/DataPortabilityModal'
 import { NotionEditor } from './components/NotionEditor'
+import { PluginSettings } from './components/PluginSettings'
 import { generateId } from './components/PropertyCell'
 import { QuickSwitcher } from './components/QuickSwitcher'
 import { SidePeekDrawer } from './components/SidePeekDrawer'
+import { SidebarFooterTree } from './components/SidebarFooterTree'
 import { Sidebar } from './components/Sidebar'
 import { SpaceModal } from './components/SpaceModal'
 import { TrashView } from './components/TrashView'
@@ -1632,9 +1634,16 @@ function QuickSwitcherStyled(props: Parameters<typeof QuickSwitcher>[0]): JSX.El
   return <QuickSwitcher {...props} />
 }
 
+function PluginSettingsStyled(props: Parameters<typeof PluginSettings>[0]): JSX.Element {
+  ensureEditorStyles()
+  return <PluginSettings {...props} />
+}
+
 export {
   Workspace,
   QuickSwitcherStyled as QuickSwitcher,
+  PluginSettingsStyled as PluginSettings,
+  SidebarFooterTree,
   registerFullLocales,
   mentionSourceImpl as mentionSource,
 }

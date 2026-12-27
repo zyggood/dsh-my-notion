@@ -1,7 +1,7 @@
 /**
  * Compact summary card rendered inside the Plugins page (`plugins.bundle.config`).
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import { BOOTSTRAP_URL } from './nav'
 import type { TFn } from './types'
@@ -11,8 +11,13 @@ interface SummaryState {
   pages: number
 }
 
-export function MiniCard(props: { t: TFn; view?: 'summary' | 'page'; open: () => void }): JSX.Element {
-  const { t, view = 'page', open } = props
+export function MiniCard(props: {
+  t: TFn
+  view?: 'summary' | 'page'
+  open: () => void
+  renderSettings?: () => ReactNode
+}): JSX.Element {
+  const { t, view = 'page', open, renderSettings } = props
   const [state, setState] = useState<'loading' | 'error' | SummaryState>('loading')
 
   useEffect(() => {
@@ -59,6 +64,7 @@ export function MiniCard(props: { t: TFn; view?: 'summary' | 'page'; open: () =>
           {t('mini.open')}
         </button>
       </div>
+      {view === 'page' && renderSettings?.()}
     </div>
   )
 }
