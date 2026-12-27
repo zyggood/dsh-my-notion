@@ -203,8 +203,8 @@ function LazyWorkspaceHost(props: {
   onClearPendingPage: () => void
   pendingWorkspaceIntent: WorkspaceIntent | null
   onClearPendingWorkspaceIntent: () => void
-  pendingOpenTrash: boolean
-  onClearPendingOpenTrash: () => void
+  pendingAction: 'trash' | 'portability' | null
+  onClearPendingAction: () => void
   onTreeSync: (snapshot: FooterTreeSnapshot) => void
   subscribeExternalTrash: (listener: (trashedIds: readonly string[]) => void) => () => void
 }): JSX.Element {
@@ -217,8 +217,8 @@ function LazyWorkspaceHost(props: {
     onClearPendingPage,
     pendingWorkspaceIntent,
     onClearPendingWorkspaceIntent,
-    pendingOpenTrash,
-    onClearPendingOpenTrash,
+    pendingAction,
+    onClearPendingAction,
     onTreeSync,
     subscribeExternalTrash,
   } = props
@@ -254,8 +254,8 @@ function LazyWorkspaceHost(props: {
       onClearPendingPage={onClearPendingPage}
       pendingWorkspaceIntent={pendingWorkspaceIntent}
       onClearPendingWorkspaceIntent={onClearPendingWorkspaceIntent}
-      pendingOpenTrash={pendingOpenTrash}
-      onClearPendingOpenTrash={onClearPendingOpenTrash}
+      pendingAction={pendingAction}
+      onClearPendingAction={onClearPendingAction}
       onTreeSync={onTreeSync}
       subscribeExternalTrash={subscribeExternalTrash}
     />
@@ -364,7 +364,7 @@ function apply(ctx: ClientContext): void {
 
   let panelMountedCount = 0
   let pendingPageId: string | null = null
-  let pendingOpenTrash = false
+  let pendingAction: 'trash' | 'portability' | null = null
   let pendingWorkspaceIntent: WorkspaceIntent | null = null
   const pendingListeners = new Set<() => void>()
   const workspaceIntentListeners = new Set<() => void>()
@@ -386,13 +386,13 @@ function apply(ctx: ClientContext): void {
     pendingPageId = null
     for (const fn of pendingListeners) fn()
   }
-  const requestOpenTrash = () => {
-    pendingOpenTrash = true
+  const requestAction = (action: 'trash' | 'portability') => {
+    pendingAction = action
     for (const fn of pendingListeners) fn()
     openPanel()
   }
-  const clearPendingOpenTrash = () => {
-    pendingOpenTrash = false
+  const clearPendingAction = () => {
+    pendingAction = null
     for (const fn of pendingListeners) fn()
   }
   const setPendingWorkspaceIntent = (intent: WorkspaceIntent) => {
@@ -464,13 +464,13 @@ function apply(ctx: ClientContext): void {
 
   const MainPanel = (): JSX.Element => {
     const [pending, setPending] = useState<string | null>(pendingPageId)
-    const [openTrash, setOpenTrash] = useState<boolean>(pendingOpenTrash)
+    const [action, setAction] = useState<'trash' | 'portability' | null>(pendingAction)
     const [intent, setIntent] = useState<WorkspaceIntent | null>(pendingWorkspaceIntent)
     const [retryKey, setRetryKey] = useState(0)
     useEffect(() => {
       const onPage = () => {
         setPending(pendingPageId)
-        setOpenTrash(pendingOpenTrash)
+        setAction(pendingAction)
       }
       const onIntent = () => setIntent(pendingWorkspaceIntent)
       pendingListeners.add(onPage)
@@ -496,8 +496,8 @@ function apply(ctx: ClientContext): void {
           onClearPendingPage={clearPendingPage}
           pendingWorkspaceIntent={intent}
           onClearPendingWorkspaceIntent={clearPendingWorkspaceIntent}
-          pendingOpenTrash={openTrash}
-          onClearPendingOpenTrash={clearPendingOpenTrash}
+          pendingAction={action}
+          onClearPendingAction={clearPendingAction}
           onTreeSync={snap => footerTreeStore.applySync(snap)}
           subscribeExternalTrash={subscribeExternalTrash}
         />
@@ -565,7 +565,8 @@ function apply(ctx: ClientContext): void {
         }}
         onOpenSearch={() => switcher.open()}
         onOpenPanel={openPanel}
-        onOpenTrash={requestOpenTrash}
+        onOpenPortability={() => requestAction('portability')}
+        onOpenTrash={() => requestAction('trash')}
         onPagesTrashed={notifyExternalTrash}
       />
     ),

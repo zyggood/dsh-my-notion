@@ -379,7 +379,7 @@
     "port.tabExport": "Export Markdown",
     "port.tabMirror": "Folder mirror",
     "port.tabImport": "Import Markdown",
-    "port.tabBackup": "Backup & restore",
+    "port.tabBackup": "Create backup",
     "port.scope": "Scope",
     "port.scopePage": "Current page",
     "port.scopeSpace": "Current space",

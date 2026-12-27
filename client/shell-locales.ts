@@ -36,6 +36,7 @@ export const SHELL_DICTS: Record<string, Record<string, string>> = {
     'footerTree.retry': 'Retry',
     'footerTree.trash': 'Move to trash',
     'footerTree.trashBin': 'Trash',
+    'footerTree.portability': 'Data & backup',
   },
   zh: {
     'panel.title': 'My Notion',
@@ -68,5 +69,6 @@ export const SHELL_DICTS: Record<string, Record<string, string>> = {
     'footerTree.retry': '重试',
     'footerTree.trash': '移入回收站',
     'footerTree.trashBin': '回收站',
+    'footerTree.portability': '数据与备份',
   },
 }

@@ -36,6 +36,15 @@ function TrashIcon({ size = 14 }: { size?: number }): JSX.Element {
   )
 }
 
+function DataIcon(): JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <ellipse cx="8" cy="4" rx="5" ry="2" />
+      <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
+    </svg>
+  )
+}
+
 function PageGlyph({ page }: { page: PageMeta }): JSX.Element {
   if (page.icon) return <span>{page.icon}</span>
   return (
@@ -215,12 +224,13 @@ interface SidebarFooterTreeProps {
   onSelectPage: (pageId: string) => void
   onOpenSearch: () => void
   onOpenPanel: () => void
+  onOpenPortability: () => void
   onOpenTrash: () => void
   onPagesTrashed?: (trashedIds: readonly string[]) => void
 }
 
 export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | null {
-  const { wide = true, t, store, onSelectPage, onOpenSearch, onOpenPanel, onOpenTrash, onPagesTrashed } = props
+  const { wide = true, t, store, onSelectPage, onOpenSearch, onOpenPanel, onOpenPortability, onOpenTrash, onPagesTrashed } = props
   const [expanded, setExpanded] = useState(false)
   const [snap, setSnap] = useState<FooterTreeState>(() => store.getSnapshot())
   const [expandedSpaces, setExpandedSpaces] = useState<Set<string>>(() => new Set())
@@ -636,6 +646,22 @@ export function SidebarFooterTree(props: SidebarFooterTreeProps): JSX.Element | 
           )}
 
           <div className="mn-dsh-footer-divider" />
+          <div
+            className="mn-dsh-footer-row"
+            role="button"
+            tabIndex={0}
+            onClick={onOpenPortability}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onOpenPortability()
+              }
+            }}
+            title={t('footerTree.portability')}
+          >
+            <span className="mn-dsh-footer-slot" aria-hidden="true"><DataIcon /></span>
+            <span className="mn-dsh-footer-label">{t('footerTree.portability')}</span>
+          </div>
           <div
             className="mn-dsh-footer-row"
             role="button"

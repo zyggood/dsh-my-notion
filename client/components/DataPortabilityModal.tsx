@@ -201,7 +201,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     if (item === 'export') return text('port.tabExport', '导出 Markdown')
     if (item === 'mirror') return text('port.tabMirror', '本地镜像')
     if (item === 'import') return text('port.tabImport', '导入 Markdown')
-    return text('port.tabBackup', '备份恢复')
+    return text('port.tabBackup', '创建备份')
   }
 
   const actionLabel = (): string => {

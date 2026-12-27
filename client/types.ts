@@ -152,8 +152,8 @@ export interface EditorWorkspaceProps {
   onClearPendingPage?: () => void
   pendingWorkspaceIntent?: WorkspaceIntent | null
   onClearPendingWorkspaceIntent?: () => void
-  pendingOpenTrash?: boolean
-  onClearPendingOpenTrash?: () => void
+  pendingAction?: 'trash' | 'portability' | null
+  onClearPendingAction?: () => void
   onTreeSync?: (snapshot: FooterTreeSnapshot) => void
   subscribeExternalTrash?: (listener: (trashedIds: readonly string[]) => void) => () => void
 }

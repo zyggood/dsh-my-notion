@@ -379,7 +379,7 @@
     "port.tabExport": "导出 Markdown",
     "port.tabMirror": "本地镜像",
     "port.tabImport": "导入 Markdown",
-    "port.tabBackup": "备份恢复",
+    "port.tabBackup": "创建备份",
     "port.scope": "范围",
     "port.scopePage": "当前页面",
     "port.scopeSpace": "当前空间",

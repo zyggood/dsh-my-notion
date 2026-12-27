@@ -166,14 +166,13 @@ interface WorkspaceTopbarLeadingProps {
   onSelectSpace: (space: SpaceItem) => void
   onBindWorkspace: (ws: WorkspaceEntry) => void
   onCreateSpace: () => void
-  onOpenPortability: () => void
 }
 
 function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element {
   const {
     t, drawerPinned, drawerOpen, onToggleDrawer,
     spaces, activeSpace, unboundWorkspaces, showCrumbSep = false,
-    onSelectSpace, onBindWorkspace, onCreateSpace, onOpenPortability,
+    onSelectSpace, onBindWorkspace, onCreateSpace,
   } = props
 
   const [menuOpen, setMenuOpen] = useState(false)
@@ -317,19 +316,6 @@ function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element
             <span className="mn-menu-icon">+</span>
             <span className="mn-menu-item-label">{t('sidebar.newSpace')}</span>
           </button>
-          <div className="mn-menu-sep" />
-          <button
-            type="button"
-            role="menuitem"
-            className="mn-menu-item"
-            onClick={() => {
-              setMenuOpen(false)
-              onOpenPortability()
-            }}
-          >
-            <span className="mn-menu-icon">💾</span>
-            <span className="mn-menu-item-label">{t('port.menuEntry')}</span>
-          </button>
         </div>,
         document.body,
       )}
@@ -343,11 +329,10 @@ interface WorkspaceTopbarActionsProps {
   onOpenSearch: () => void
   onCreatePage: () => void
   onCreateDatabase: (template: DatabaseTemplate) => void
-  onOpenPortability: () => void
 }
 
 function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element {
-  const { t, disabled = false, onOpenSearch, onCreatePage, onCreateDatabase, onOpenPortability } = props
+  const { t, disabled = false, onOpenSearch, onCreatePage, onCreateDatabase } = props
   const [menuOpen, setMenuOpen] = useState(false)
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 44, left: 0 })
   const btnRef = useRef<HTMLButtonElement | null>(null)
@@ -475,19 +460,6 @@ function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element
             <span className="mn-menu-icon">▦</span>
             <span className="mn-menu-item-label">{t('topbar.newNotesDb')}</span>
           </button>
-          <div className="mn-menu-sep" />
-          <button
-            type="button"
-            role="menuitem"
-            className="mn-menu-item"
-            onClick={() => {
-              setMenuOpen(false)
-              onOpenPortability()
-            }}
-          >
-            <span className="mn-menu-icon">💾</span>
-            <span className="mn-menu-item-label">{t('port.menuEntry')}</span>
-          </button>
         </div>,
         document.body,
       )}
@@ -503,8 +475,8 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     onClearPendingPage,
     pendingWorkspaceIntent,
     onClearPendingWorkspaceIntent,
-    pendingOpenTrash,
-    onClearPendingOpenTrash,
+    pendingAction,
+    onClearPendingAction,
     onTreeSync,
     subscribeExternalTrash,
   } = props
@@ -906,11 +878,12 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   }, [refreshTrash])
 
   useEffect(() => {
-    if (pendingOpenTrash && !loading) {
-      handleOpenTrash()
-      onClearPendingOpenTrash?.()
+    if (pendingAction && !loading) {
+      if (pendingAction === 'trash') handleOpenTrash()
+      else if (pendingAction === 'portability') setPortabilityOpen(true)
+      onClearPendingAction?.()
     }
-  }, [pendingOpenTrash, loading, handleOpenTrash, onClearPendingOpenTrash])
+  }, [pendingAction, loading, handleOpenTrash, onClearPendingAction])
 
   const handleCreatePage = useCallback(async (spaceId: string, parentId: string | null) => {
     try {
@@ -1218,7 +1191,6 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       onSelectSpace={handleSelectSpace}
       onBindWorkspace={ws => void handleBindAndOpenWorkspace(ws)}
       onCreateSpace={() => setSpaceModal({ mode: 'create' })}
-      onOpenPortability={() => setPortabilityOpen(true)}
     />
   )
 
@@ -1233,7 +1205,6 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       onCreateDatabase={(tpl) => {
         if (targetSpaceId) void handleCreateDatabase(targetSpaceId, null, tpl)
       }}
-      onOpenPortability={() => setPortabilityOpen(true)}
     />
   )
 
