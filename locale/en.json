@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "My Notion",
-    "description": "Local-first Notion-style workspace with nested pages, custom blocks, inline page links, full-text search, and a lazy-loaded editor.",
+    "description": "Local-first Notion-style workspace & multi-view database plugin with Formula/Rollup/Calendar, Markdown/ZIP/CSV portability, backups, and DSH native AI integration.",
     "detail": "docs/DETAIL.md"
   },
   "client": {

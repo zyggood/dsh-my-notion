@@ -62,14 +62,14 @@ dsh plugin add file:/path/to/dsh-my-notion
 - **Native `@My Notion` mentions & clickable chips**: reference pages and databases in DSH chat and jump back with one click.
 - **One-click Ask DSH AI**: start a conversation carrying current page or database context.
 - **8 built-in Agent Tools**:
-  - `notion_list_spaces`
-  - `notion_search`
-  - `notion_get_page`
-  - `notion_create_page`
-  - `notion_append_page`
-  - `notion_query_database`
-  - `notion_upsert_database_row`
-  - `notion_trash_page`
+  - `my_notion_list_spaces`
+  - `my_notion_search`
+  - `my_notion_get_page`
+  - `my_notion_create_page`
+  - `my_notion_append_page`
+  - `my_notion_query_database`
+  - `my_notion_upsert_database_row`
+  - `my_notion_trash_page`
 
 ## Development
 

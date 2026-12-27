@@ -20,7 +20,7 @@ beforeEach(() => {
   writeFileSync(fakeChunk, 'console.log("stub");', 'utf8')
 
   store = createNotionStore(tmpDir)
-  const chunkReader = createChunkReader(fakeChunk, '0.1.0')
+  const chunkReader = createChunkReader(fakeChunk, '0.2.0')
   const service = createNotionService({
     store,
     readWorkspaces: () => [{ id: 'ws-1', path: path.join(tmpDir, 'proj-a'), name: 'Project A' }],

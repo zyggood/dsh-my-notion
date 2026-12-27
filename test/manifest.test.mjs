@@ -24,9 +24,10 @@ describe('DSH plugin manifest, metadata, and bundle safety', () => {
       '@deepseek-ai/dsh-client-connection',
       '@deepseek-ai/dsh-client-locale',
     ])
-    for (const needed of ['lib', 'client', 'cordis.patch.yml', 'locale/*.json', 'docs', 'icon.svg', 'README.md', 'README.zh-CN.md', 'LICENSE']) {
+    for (const needed of ['lib', 'client', 'assets', 'cordis.patch.yml', 'locale/*.json', 'docs', 'icon.svg', 'README.md', 'README.zh-CN.md', 'LICENSE']) {
       assert.ok(pkg.files.includes(needed), `files array missing ${needed}`)
     }
+    assert.ok(existsSync(path.join(ROOT, 'assets', 'icon-180.png')), 'assets/icon-180.png missing')
   })
 
   it('has valid cordis.patch.yml, icon.svg (< 256 KiB), locales with 100% key parity, docs, and READMEs', () => {

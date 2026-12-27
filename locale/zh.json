@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "My Notion",
-    "description": "本地优先的 Notion 风格知识库插件，支持多级嵌套页面、自定义块、双向页面链接、全文搜索与按需懒加载编辑器。",
+    "description": "本地优先的 Notion 风格知识库与多视图数据库插件，支持公式/汇总/日历视图、Markdown/ZIP/CSV 导入导出、备份校验与 DSH 原生 AI 联动。",
     "detail": "docs/DETAIL.zh-CN.md"
   },
   "client": {

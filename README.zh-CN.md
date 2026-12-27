@@ -62,14 +62,14 @@ dsh plugin add file:/path/to/dsh-my-notion
 - **原生 `@My Notion` 引用源与可点击引用芯片**：在 DSH 对话中直接 `@` 引用页面或数据库，点击芯片即可跳转。
 - **一键 Ask DSH AI**：携带当前页面或数据库上下文发起新对话。
 - **内置 8 个 Agent 工具**：
-  - `notion_list_spaces`
-  - `notion_search`
-  - `notion_get_page`
-  - `notion_create_page`
-  - `notion_append_page`
-  - `notion_query_database`
-  - `notion_upsert_database_row`
-  - `notion_trash_page`
+  - `my_notion_list_spaces`
+  - `my_notion_search`
+  - `my_notion_get_page`
+  - `my_notion_create_page`
+  - `my_notion_append_page`
+  - `my_notion_query_database`
+  - `my_notion_upsert_database_row`
+  - `my_notion_trash_page`
 
 ## 开发与测试
 

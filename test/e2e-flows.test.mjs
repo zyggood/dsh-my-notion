@@ -19,7 +19,7 @@ let byPath
 beforeEach(() => {
   tmpDir = mkdtempSync(path.join(os.tmpdir(), 'dsh-my-notion-e2e-'))
   store = createNotionStore(tmpDir)
-  const chunkReader = createChunkReader(REAL_CHUNK, '0.1.0')
+  const chunkReader = createChunkReader(REAL_CHUNK, '0.2.0')
   const service = createNotionService({
     store,
     readWorkspaces: () => [

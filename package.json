@@ -1,7 +1,7 @@
 {
   "name": "dsh-my-notion",
   "version": "0.2.0",
-  "description": "Local-first Notion-style knowledge workspace for DeepSeek Harness with nested pages, custom blocks, inline page links, full-text search, and lazy-loaded editor.",
+  "description": "Local-first Notion-style knowledge workspace & multi-view database plugin for DeepSeek Harness with Formula/Rollup/Calendar, Markdown/ZIP/CSV portability, backups, and native AI integration.",
   "license": "MIT",
   "author": "dsh-plugins-workspace",
   "repository": {
@@ -24,6 +24,7 @@
   "files": [
     "lib",
     "client",
+    "assets",
     "cordis.patch.yml",
     "locale/*.json",
     "docs",

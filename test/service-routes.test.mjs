@@ -18,7 +18,7 @@ beforeEach(() => {
   writeFileSync(fakeChunk, 'console.log("editor chunk stub");', 'utf8')
 
   store = createNotionStore(tmpDir)
-  const chunkReader = createChunkReader(fakeChunk, '0.1.0')
+  const chunkReader = createChunkReader(fakeChunk, '0.2.0')
   const service = createNotionService({
     store,
     readWorkspaces: () => [{ path: '/proj/alpha', name: 'Alpha' }],
@@ -399,10 +399,10 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     const aiService = createNotionService({
       store,
       readWorkspaces: () => [],
-      getChunkInfo: () => ({ version: '0.1.0', hash: 'test' }),
+      getChunkInfo: () => ({ version: '0.2.0', hash: 'test' }),
       aiRuntime: mockAiRuntime,
     })
-    const aiDefs = new Map(createRouteDefs({ service: aiService, chunkReader: createChunkReader(fakeChunk, '0.1.0') }).map(d => [d.path, d]))
+    const aiDefs = new Map(createRouteDefs({ service: aiService, chunkReader: createChunkReader(fakeChunk, '0.2.0') }).map(d => [d.path, d]))
 
     const sseRes = await aiDefs.get(ROUTES.aiStream).fetch(new Request(`http://localhost${ROUTES.aiStream}`, {
       method: 'POST',
