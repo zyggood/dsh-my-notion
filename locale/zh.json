@@ -451,6 +451,10 @@
     "port.shortcutDownloads": "下载",
     "port.includeAssets": "同时导出/镜像图片资源",
     "port.mirrorHint": "只会删除或覆盖由 My Notion 清单记录的文件；镜像目录中的其他文件不会被动。",
-    "port.backupHint": "备份包含当前 SQLite 数据库、图片资源及完整性清单。"
+    "port.backupHint": "备份包含当前 SQLite 数据库、图片资源及完整性清单。",
+    "ai.askDsh": "问 AI",
+    "ai.askDshTooltip": "携带当前页面/数据库上下文发起 DSH 新对话",
+    "ai.askDshCopied": "已复制上下文到剪贴板并切换回 DSH 对话。",
+    "ai.askDshOpened": "已将上下文预填到 DSH 对话输入框。"
   }
 }

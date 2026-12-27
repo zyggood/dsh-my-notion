@@ -207,6 +207,7 @@ function LazyWorkspaceHost(props: {
   onClearPendingAction: () => void
   onTreeSync: (snapshot: FooterTreeSnapshot) => void
   subscribeExternalTrash: (listener: (trashedIds: readonly string[]) => void) => () => void
+  hostCtx: ClientContext
 }): JSX.Element {
   const {
     shellT,
@@ -221,6 +222,7 @@ function LazyWorkspaceHost(props: {
     onClearPendingAction,
     onTreeSync,
     subscribeExternalTrash,
+    hostCtx,
   } = props
   const { chunk, editorT, error, load } = useEditorChunk(ensureLocales, true)
 
@@ -258,6 +260,7 @@ function LazyWorkspaceHost(props: {
       onClearPendingAction={onClearPendingAction}
       onTreeSync={onTreeSync}
       subscribeExternalTrash={subscribeExternalTrash}
+      hostCtx={hostCtx}
     />
   )
 }
@@ -500,6 +503,7 @@ function apply(ctx: ClientContext): void {
           onClearPendingAction={clearPendingAction}
           onTreeSync={snap => footerTreeStore.applySync(snap)}
           subscribeExternalTrash={subscribeExternalTrash}
+          hostCtx={ctx}
         />
       </PanelErrorBoundary>
     )

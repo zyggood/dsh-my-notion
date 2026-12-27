@@ -97,6 +97,7 @@ interface NotionEditorProps {
   onOpenDatabasePage?: (pageId: string) => void
   onDatabasesChanged?: () => void
   onRowPropsUpdated?: (pageId: string, props: Record<string, unknown>) => void
+  onAskDshAi?: () => void
   onToast: (message: string) => void
 }
 
@@ -250,7 +251,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     t, bundle, allPages, sidebarCollapsed, hideTopbar = false, topbarLeading = null, topbarExtra = null,
     availableDatabases, dbRefreshKey = 0,
     onExpandSidebar, onNavigatePage, onCreateChildPage, onTrashPage,
-    onPageSaved, onOpenRow, onOpenDatabasePage, onDatabasesChanged, onRowPropsUpdated, onToast,
+    onPageSaved, onOpenRow, onOpenDatabasePage, onDatabasesChanged, onRowPropsUpdated, onAskDshAi, onToast,
   } = props
 
   const page = bundle.page
@@ -1123,6 +1124,18 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
             {saveLabel}
           </span>
           {topbarExtra}
+          {onAskDshAi && (
+            <button
+              type="button"
+              className="mn-topbar-ai-btn mn-no-drag"
+              title={t('ai.askDshTooltip')}
+              aria-label={t('ai.askDsh')}
+              onClick={onAskDshAi}
+            >
+              <span aria-hidden="true">✦</span>
+              <span>{t('ai.askDsh')}</span>
+            </button>
+          )}
           <button
             type="button"
             className={`mn-icon-btn${isFavorite ? ' fav-active' : ''}`}
@@ -1169,6 +1182,19 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
                   {isFullWidth && <span style={{ fontWeight: 700, color: 'var(--dsw-alias-state-business-primary, #4f46e5)' }}>✓</span>}
                 </button>
                 <div className="mn-menu-sep" />
+                {onAskDshAi && (
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      setActionsMenuOpen(false)
+                      onAskDshAi()
+                    }}
+                  >
+                    <span className="mn-menu-icon">✦</span>
+                    <span>{t('ai.askDsh')}</span>
+                  </button>
+                )}
                 <button type="button" className="mn-menu-item" onClick={() => void handleCopyMarkdown()}>
                   <span className="mn-menu-icon">↓</span>
                   <span>{t('page.copyMarkdown')}</span>

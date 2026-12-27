@@ -45,6 +45,7 @@ export interface DatabaseViewProps {
   onOpenDatabasePage?: (pageId: string) => void
   onTitleChange?: (title: string) => void
   onSchemaChange?: (schema: DatabaseSchema) => void
+  onAskDshAi?: (schema: DatabaseSchema, rows: DatabaseRow[], totalCount: number) => void
 }
 
 export function DatabaseView({
@@ -60,6 +61,7 @@ export function DatabaseView({
   onOpenDatabasePage,
   onTitleChange,
   onSchemaChange,
+  onAskDshAi,
 }: DatabaseViewProps): JSX.Element {
   ensureDatabaseStyles()
 
@@ -743,6 +745,16 @@ export function DatabaseView({
             {isLinked && <span className="mn-db-linked-badge">{t('db.linked')}</span>}
           </div>
           <div className="mn-db-embed-actions">
+            {onAskDshAi && (
+              <button
+                type="button"
+                className="mn-db-btn sm"
+                title={t('ai.askDshTooltip')}
+                onClick={() => onAskDshAi(schema, rows, totalCount)}
+              >
+                ✦ {t('ai.askDsh')}
+              </button>
+            )}
             {onOpenDatabasePage && (
               <button
                 type="button"
@@ -774,6 +786,17 @@ export function DatabaseView({
               value={titleDraft}
               onChange={(e) => handleTitleEdit(e.target.value)}
             />
+            {onAskDshAi && (
+              <button
+                type="button"
+                className="mn-db-btn sm outline"
+                style={{ marginLeft: 'auto', flexShrink: 0 }}
+                title={t('ai.askDshTooltip')}
+                onClick={() => onAskDshAi(schema, rows, totalCount)}
+              >
+                ✦ {t('ai.askDsh')}
+              </button>
+            )}
           </div>
           <input
             type="text"

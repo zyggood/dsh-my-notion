@@ -451,6 +451,10 @@
     "port.shortcutDownloads": "Downloads",
     "port.includeAssets": "Include image assets",
     "port.mirrorHint": "Only files recorded in the My Notion manifest are overwritten or pruned; other files in the mirror folder stay untouched.",
-    "port.backupHint": "The backup contains the current SQLite database, image assets, and an integrity manifest."
+    "port.backupHint": "The backup contains the current SQLite database, image assets, and an integrity manifest.",
+    "ai.askDsh": "Ask AI",
+    "ai.askDshTooltip": "Start a DSH Chat session with this page/database context",
+    "ai.askDshCopied": "Context copied to clipboard. Switched to DSH Chat.",
+    "ai.askDshOpened": "Context loaded into DSH Chat draft."
   }
 }

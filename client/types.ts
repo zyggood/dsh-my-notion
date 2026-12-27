@@ -156,6 +156,7 @@ export interface EditorWorkspaceProps {
   onClearPendingAction?: () => void
   onTreeSync?: (snapshot: FooterTreeSnapshot) => void
   subscribeExternalTrash?: (listener: (trashedIds: readonly string[]) => void) => () => void
+  hostCtx?: unknown
 }
 
 export interface QuickSwitcherProps {

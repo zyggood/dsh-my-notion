@@ -12,6 +12,7 @@ import en from '../locale/en.json'
 import zh from '../locale/zh.json'
 
 import { notionApi } from './api'
+import { buildDatabaseChatPrompt, buildPageChatPrompt, startDshChatWithContext } from './ai-bridge'
 import { BreadcrumbTrail } from './components/BreadcrumbTrail'
 import { DatabaseView } from './components/DatabaseView'
 import { DataPortabilityModal } from './components/DataPortabilityModal'
@@ -479,6 +480,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     onClearPendingAction,
     onTreeSync,
     subscribeExternalTrash,
+    hostCtx,
   } = props
 
   ensureEditorStyles()
@@ -1171,6 +1173,35 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     [spaces, activeSpaceId],
   )
 
+  const boundWorkspaceId = useMemo(() => {
+    const boundPath = normalizeWsPath(activeSpace?.boundWorkspacePath)
+    if (!boundPath) return null
+    const match = workspaces.find(w => normalizeWsPath(w.path) === boundPath)
+    return match?.id ?? null
+  }, [activeSpace?.boundWorkspacePath, workspaces])
+
+  const handleAskDshAiForPage = useCallback(async (page: PageMeta) => {
+    try {
+      const mdRes = await notionApi.exportMarkdown(page.id)
+      const space = spaces.find(s => s.id === page.spaceId) ?? activeSpace
+      const prompt = buildPageChatPrompt({ page, space, markdown: mdRes.markdown })
+      const res = await startDshChatWithContext(hostCtx, { workspaceId: boundWorkspaceId, prompt })
+      showToast(res.mode === 'session' ? t('ai.askDshOpened') : t('ai.askDshCopied'))
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('common.error'))
+    }
+  }, [activeSpace, boundWorkspaceId, hostCtx, showToast, spaces, t])
+
+  const handleAskDshAiForDatabase = useCallback(async (schema: DatabaseSchema, rows: DatabaseRow[], totalCount: number) => {
+    try {
+      const prompt = buildDatabaseChatPrompt({ schema, rows, totalCount })
+      const res = await startDshChatWithContext(hostCtx, { workspaceId: boundWorkspaceId, prompt })
+      showToast(res.mode === 'session' ? t('ai.askDshOpened') : t('ai.askDshCopied'))
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('common.error'))
+    }
+  }, [boundWorkspaceId, hostCtx, showToast, t])
+
   const unboundWorkspaces = useMemo(() => {
     const boundKeys = new Set(spaces.map(s => normalizeWsPath(s.boundWorkspacePath)).filter(Boolean))
     return workspaces.filter(w => w.path && !boundKeys.has(normalizeWsPath(w.path)))
@@ -1383,6 +1414,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
                 refreshKey={dbRefreshKey}
                 onOpenRow={handleOpenRow}
                 onOpenDatabasePage={id => void openPage(id)}
+                onAskDshAi={(schema, rows, totalCount) => void handleAskDshAiForDatabase(schema, rows, totalCount)}
                 onTitleChange={(nextTitle) => {
                   setPages(prev => prev.map(p => (p.id === currentBundle.page.id ? { ...p, title: nextTitle } : p)))
                   setCurrentBundle(prev => (prev ? { ...prev, page: { ...prev.page, title: nextTitle } } : prev))
@@ -1429,6 +1461,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
             onOpenDatabasePage={id => void openPage(id)}
             onDatabasesChanged={() => void refreshDatabases()}
             onRowPropsUpdated={() => setDbRefreshKey(k => k + 1)}
+            onAskDshAi={() => void handleAskDshAiForPage(currentBundle.page)}
             onToast={showToast}
           />
         )
