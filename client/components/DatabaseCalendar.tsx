@@ -222,39 +222,6 @@ export function DatabaseCalendar({
 
   return (
     <div className="mn-cal-root">
-      <style>{`
-        .mn-cal-root { display: flex; flex-direction: column; gap: 10px; min-width: 0; color: inherit; }
-        .mn-cal-header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 2px; }
-        .mn-cal-nav { display: inline-flex; align-items: center; gap: 6px; }
-        .mn-cal-nav button, .mn-cal-date-property { border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: transparent; color: inherit; border-radius: 7px; padding: 5px 9px; font: inherit; cursor: pointer; }
-        .mn-cal-nav button:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
-        .mn-cal-title { font-weight: 650; font-size: 15px; min-width: 150px; }
-        .mn-cal-date-property { margin-left: auto; max-width: 220px; }
-        .mn-cal-weekdays, .mn-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-        .mn-cal-weekdays { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-bottom: 0; border-radius: 9px 9px 0 0; overflow: hidden; }
-        .mn-cal-weekday { padding: 7px 8px; font-size: 11px; font-weight: 650; opacity: .58; text-align: center; text-transform: uppercase; letter-spacing: .04em; }
-        .mn-cal-grid { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); border-radius: 0 0 9px 9px; overflow: hidden; }
-        .mn-cal-cell { min-height: 108px; padding: 6px; border-right: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); background: transparent; min-width: 0; transition: background .12s ease, box-shadow .12s ease; }
-        .mn-cal-cell:nth-child(7n) { border-right: 0; }
-        .mn-cal-cell:nth-last-child(-n + 7) { border-bottom: 0; }
-        .mn-cal-cell-outside { opacity: .4; }
-        .mn-cal-cell-today { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, currentColor 45%, transparent); }
-        .mn-cal-cell-dragover { background: color-mix(in srgb, currentColor 10%, transparent); box-shadow: inset 0 0 0 2px color-mix(in srgb, currentColor 34%, transparent); }
-        .mn-cal-cell-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-bottom: 4px; }
-        .mn-cal-day-num { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 4px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-        .mn-cal-cell-today .mn-cal-day-num { background: currentColor; color: Canvas; }
-        .mn-cal-add-btn { width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; opacity: 0; font-size: 16px; line-height: 1; }
-        .mn-cal-cell:hover .mn-cal-add-btn, .mn-cal-add-btn:focus-visible { opacity: .72; }
-        .mn-cal-add-btn:hover { background: color-mix(in srgb, currentColor 10%, transparent); opacity: 1; }
-        .mn-cal-events { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-        .mn-cal-chip { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; border: 0; border-radius: 5px; padding: 3px 6px; background: color-mix(in srgb, currentColor 7%, transparent); color: inherit; text-align: left; font: inherit; font-size: 12px; cursor: pointer; }
-        .mn-cal-chip:hover { background: color-mix(in srgb, currentColor 13%, transparent); }
-        .mn-cal-chip:active { cursor: grabbing; }
-        .mn-cal-chip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .mn-cal-empty { padding: 24px; border: 1px dashed color-mix(in srgb, currentColor 22%, transparent); border-radius: 9px; text-align: center; opacity: .72; }
-        @media (max-width: 720px) { .mn-cal-cell { min-height: 84px; padding: 4px; } .mn-cal-title { min-width: 0; } }
-      `}</style>
-
       <div className="mn-cal-header">
         <div className="mn-cal-nav">
           <button type="button" onClick={() => shiftMonth(-1)} aria-label={t('db.calendar.previousMonth') || 'Previous month'}>
