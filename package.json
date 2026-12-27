@@ -1,9 +1,17 @@
 {
   "name": "dsh-my-notion",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local-first Notion-style knowledge workspace for DeepSeek Harness with nested pages, custom blocks, inline page links, full-text search, and lazy-loaded editor.",
   "license": "MIT",
   "author": "dsh-plugins-workspace",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zyggood/dsh-my-notion.git"
+  },
+  "homepage": "https://github.com/zyggood/dsh-my-notion#readme",
+  "bugs": {
+    "url": "https://github.com/zyggood/dsh-my-notion/issues"
+  },
   "type": "module",
   "icon": "icon.svg",
   "exports": {
