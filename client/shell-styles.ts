@@ -77,4 +77,5 @@ export const SHELL_STYLES = `.mn-shell-wrap,.mn-overlay-card,.mn-ft,.mn-mini,.mn
   `[data-mn-r] div:has(> [data-sidebar-scrollport]),[data-mn-r] [data-sidebar-scrollport]{flex:0 0 auto!important;container-type:normal!important;overflow:visible!important}` +
   `[data-mn-r] div:has(> div > [data-slot="sidebar.footer.action"] .mn-ft),[data-mn-r] div:has(> [data-slot="sidebar.footer.action"] .mn-ft),[data-mn-r] [data-slot="sidebar.footer.action"]:has(.mn-ft){flex:1 1 0!important;min-height:0!important;display:flex!important;flex-direction:column!important}` +
   `[data-mn-r] .mn-ft{flex:1 1 0;min-height:0;display:flex;flex-direction:column}` +
-  `[data-mn-r] .mn-ft-body{flex:1 1 0;min-height:0;max-height:none}`
+  `[data-mn-r] .mn-ft-body{flex:1 1 0;min-height:0;max-height:none}` +
+  `.mn-ft-util{flex:none}`

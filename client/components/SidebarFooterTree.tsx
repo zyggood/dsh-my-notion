@@ -553,6 +553,7 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
       </div>
 
       {effectiveExpanded && (
+        <>
         <div ref={bodyRef} className="mn-ft-body">
           {snap.loading && !snap.loaded && (
             <div className="mn-ft-note">{t('footerTree.loading')}</div>
@@ -641,6 +642,8 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
             </div>
           )}
 
+          </div>
+        <div className="mn-ft-util">
           <div className="mn-ft-divider" />
           <div
             className="mn-ft-row"
@@ -675,6 +678,7 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
             <span className="mn-ft-label">{t('footerTree.trashBin')}</span>
           </div>
         </div>
+        </>
       )}
 
       {createMenu && (
