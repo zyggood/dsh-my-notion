@@ -47,9 +47,9 @@ async function post(routePath, body = {}) {
 }
 
 describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
-  it('registers every required route path (34 total)', () => {
+  it('registers every required route path (36 total)', () => {
     const routes = Object.values(ROUTES)
-    assert.equal(routes.length, 34, `expected 34 routes, got ${routes.length}`)
+    assert.equal(routes.length, 36, `expected 36 routes, got ${routes.length}`)
     for (const route of routes) {
       assert.ok(byPath.has(route), `route not registered: ${route}`)
     }
@@ -238,5 +238,41 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     assert.equal(res.headers.get('cache-control'), 'no-store')
     const body = await res.text()
     assert.ok(body.includes('editor chunk stub'))
+  })
+
+  it('browses subdirectories safely and creates folders via fs routes', async () => {
+    const browseRoot = path.join(tmpDir, 'browse-root')
+    const subA = path.join(browseRoot, 'alpha')
+    const hiddenDir = path.join(browseRoot, '.hidden')
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(subA, { recursive: true })
+    mkdirSync(hiddenDir, { recursive: true })
+    writeFileSync(path.join(browseRoot, 'ignore-me.txt'), 'file', 'utf8')
+
+    const list1 = await post(ROUTES.fsListDirs, { dir: browseRoot })
+    assert.equal(list1.res.status, 200)
+    assert.equal(list1.json.ok, true)
+    assert.deepEqual(list1.json.value.entries.map(e => e.name), ['alpha'])
+    assert.equal(list1.json.value.isRoot, false)
+
+    const listHidden = await post(ROUTES.fsListDirs, { dir: browseRoot, showHidden: true })
+    assert.deepEqual(listHidden.json.value.entries.map(e => e.name), ['.hidden', 'alpha'])
+
+    const missing = await post(ROUTES.fsListDirs, { dir: path.join(browseRoot, 'does-not-exist') })
+    assert.equal(missing.res.status, 404)
+    assert.equal(missing.json.ok, false)
+
+    const created = await post(ROUTES.fsMkdir, { parentDir: browseRoot, name: 'exports' })
+    assert.equal(created.res.status, 200)
+    assert.equal(created.json.ok, true)
+    assert.equal(existsSync(path.join(browseRoot, 'exports')), true)
+
+    const dup = await post(ROUTES.fsMkdir, { parentDir: browseRoot, name: 'exports' })
+    assert.equal(dup.res.status, 409)
+    assert.equal(dup.json.ok, false)
+
+    const traversal = await post(ROUTES.fsMkdir, { parentDir: browseRoot, name: '../escape' })
+    assert.equal(traversal.res.status, 400)
+    assert.equal(traversal.json.ok, false)
   })
 })

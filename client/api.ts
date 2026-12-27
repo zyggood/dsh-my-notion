@@ -51,6 +51,31 @@ export interface CreateBackupResult {
   }
 }
 
+export interface DirectoryShortcut {
+  kind: 'home' | 'desktop' | 'documents' | 'downloads'
+  path: string
+}
+
+export interface DirectoryEntry {
+  name: string
+  path: string
+}
+
+export interface ListDirectoriesResult {
+  currentDir: string
+  parentDir: string | null
+  isRoot: boolean
+  shortcuts: DirectoryShortcut[]
+  drives: string[]
+  entries: DirectoryEntry[]
+  truncated: boolean
+}
+
+export interface CreateDirectoryResult {
+  path: string
+  name: string
+}
+
 async function postJson<T>(path: string, body: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, {
     method: 'POST',
@@ -231,5 +256,13 @@ export const notionApi = {
 
   createBackup(input: { targetDir: string }) {
     return postEnvelope<CreateBackupResult>('/api/dsh-my-notion/portability/backup', input)
+  },
+
+  listDirectories(input: { dir?: string; showHidden?: boolean } = {}) {
+    return postEnvelope<ListDirectoriesResult>('/api/dsh-my-notion/fs/list-dirs', input)
+  },
+
+  createDirectory(input: { parentDir: string; name: string }) {
+    return postEnvelope<CreateDirectoryResult>('/api/dsh-my-notion/fs/mkdir', input)
   },
 }

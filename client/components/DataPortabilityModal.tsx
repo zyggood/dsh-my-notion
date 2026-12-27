@@ -2,12 +2,33 @@
  * Standalone data portability modal: Markdown export, one-way folder mirror,
  * Markdown import, and SQLite backup/restore inspection.
  */
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
 import type { SpaceItem, TFn } from '../types'
+import { FolderPickerDialog } from './FolderPickerDialog'
 
 type PortabilityTab = 'export' | 'mirror' | 'import' | 'backup'
 type ExportScope = 'page' | 'space' | 'all'
+
+const STORAGE_DIR_PREFIX = 'dsh-my-notion.portability.dir.'
+
+function readSavedDir(tab: PortabilityTab): string {
+  try {
+    return typeof localStorage !== 'undefined' ? (localStorage.getItem(`${STORAGE_DIR_PREFIX}${tab}`) ?? '') : ''
+  } catch {
+    return ''
+  }
+}
+
+function writeSavedDir(tab: PortabilityTab, dir: string): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    if (dir) localStorage.setItem(`${STORAGE_DIR_PREFIX}${tab}`, dir)
+    else localStorage.removeItem(`${STORAGE_DIR_PREFIX}${tab}`)
+  } catch {
+    // Ignore storage quota/access errors.
+  }
+}
 
 interface DataPortabilityModalProps {
   spaces: SpaceItem[]
@@ -68,11 +89,24 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
   const [tab, setTab] = useState<PortabilityTab>('export')
   const [scope, setScope] = useState<ExportScope>(activePageId ? 'page' : activeSpaceId ? 'space' : 'all')
   const [importSpaceId, setImportSpaceId] = useState(activeSpaceId ?? spaces[0]?.id ?? '')
-  const [targetDir, setTargetDir] = useState('')
-  const [sourceDir, setSourceDir] = useState('')
+  const [dirByTab, setDirByTab] = useState<Record<PortabilityTab, string>>(() => ({
+    export: readSavedDir('export'),
+    mirror: readSavedDir('mirror'),
+    import: readSavedDir('import'),
+    backup: readSavedDir('backup'),
+  }))
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const pickerClosedAtRef = useRef(0)
   const [includeAssets, setIncludeAssets] = useState(true)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<ResultView | null>(null)
+
+  const currentDir = dirByTab[tab] ?? ''
+  const setCurrentDir = (nextDir: string) => {
+    setDirByTab(prev => ({ ...prev, [tab]: nextDir }))
+    writeSavedDir(tab, nextDir.trim())
+    setResult(null)
+  }
 
   useEffect(() => {
     if (!importSpaceId && spaces.length > 0) {
@@ -82,14 +116,14 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) {
+      if (event.key === 'Escape' && !busy && !pickerOpen) {
         event.preventDefault()
         onClose()
       }
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [busy, onClose])
+  }, [busy, pickerOpen, onClose])
 
   const selectTab = (nextTab: PortabilityTab) => {
     if (busy) return
@@ -102,7 +136,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     || (scope === 'space' && Boolean(activeSpaceId))
 
   const actionDisabled = busy
-    || !targetDir.trim()
+    || !currentDir.trim()
     || (tab === 'export' || tab === 'mirror' ? !scopeReady : false)
 
   const describeSuccess = (activeTab: PortabilityTab, value: any): ResultView => {
@@ -141,7 +175,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
   }
 
   const runAction = async () => {
-    if (busy) return
+    if (busy || Date.now() - pickerClosedAtRef.current < 300) return
     setBusy(true)
     setResult(null)
     try {
@@ -151,7 +185,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
           scope,
           ...(scope === 'page' ? { pageId: activePageId } : {}),
           ...(scope === 'space' ? { spaceId: activeSpaceId } : {}),
-          targetDir: targetDir.trim(),
+          targetDir: currentDir.trim(),
           includeAssets,
         })
       } else if (tab === 'mirror') {
@@ -159,16 +193,16 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
           scope,
           ...(scope === 'page' ? { pageId: activePageId } : {}),
           ...(scope === 'space' ? { spaceId: activeSpaceId } : {}),
-          targetDir: targetDir.trim(),
+          targetDir: currentDir.trim(),
           includeAssets,
         })
       } else if (tab === 'import') {
         response = await onImportMarkdown({
           spaceId: importSpaceId,
-          sourceDir: sourceDir.trim(),
+          sourceDir: currentDir.trim(),
         })
       } else {
-        response = await onCreateBackup({ targetDir: targetDir.trim() })
+        response = await onCreateBackup({ targetDir: currentDir.trim() })
       }
 
       if (!response || typeof response !== 'object') {
@@ -212,17 +246,24 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     return text('port.backupAction', '创建备份')
   }
 
+  const againLabel = (): string => {
+    if (tab === 'export') return text('port.exportAgain', '再次导出')
+    if (tab === 'mirror') return text('port.mirrorAgain', '再次同步')
+    if (tab === 'import') return text('port.importAgain', '继续导入')
+    return text('port.backupAgain', '再次备份')
+  }
+
   const actionReady = tab === 'import'
-    ? Boolean(sourceDir.trim() && importSpaceId)
+    ? Boolean(currentDir.trim() && importSpaceId)
     : tab === 'backup'
-      ? Boolean(targetDir.trim())
+      ? Boolean(currentDir.trim())
       : actionDisabled === false
 
   return (
     <div
       className="mn-port-backdrop"
       onClick={() => {
-        if (!busy) onClose()
+        if (!busy && Date.now() - pickerClosedAtRef.current >= 300) onClose()
       }}
     >
       <div
@@ -275,7 +316,10 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
                   type="button"
                   className={`mn-port-scope${scope === 'page' ? ' mn-port-scope-active' : ''}`}
                   disabled={!activePageId || busy}
-                  onClick={() => setScope('page')}
+                  onClick={() => {
+                    setScope('page')
+                    setResult(null)
+                  }}
                 >
                   {text('port.scopePage', '当前页面')}
                 </button>
@@ -283,7 +327,10 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
                   type="button"
                   className={`mn-port-scope${scope === 'space' ? ' mn-port-scope-active' : ''}`}
                   disabled={!activeSpaceId || busy}
-                  onClick={() => setScope('space')}
+                  onClick={() => {
+                    setScope('space')
+                    setResult(null)
+                  }}
                 >
                   {text('port.scopeSpace', '当前空间')}
                 </button>
@@ -291,7 +338,10 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
                   type="button"
                   className={`mn-port-scope${scope === 'all' ? ' mn-port-scope-active' : ''}`}
                   disabled={busy}
-                  onClick={() => setScope('all')}
+                  onClick={() => {
+                    setScope('all')
+                    setResult(null)
+                  }}
                 >
                   {text('port.scopeAll', '全部空间')}
                 </button>
@@ -313,7 +363,10 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
                 id="mn-port-import-space"
                 className="mn-port-input"
                 value={importSpaceId}
-                onChange={event => setImportSpaceId(event.target.value)}
+                onChange={event => {
+                  setImportSpaceId(event.target.value)
+                  setResult(null)
+                }}
                 disabled={busy || spaces.length === 0}
               >
                 {spaces.length === 0 && <option value="">{text('port.noSpaces', '暂无空间')}</option>}
@@ -326,48 +379,55 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
             </section>
           )}
 
-          {(tab === 'export' || tab === 'mirror' || tab === 'backup') && (
-            <section className="mn-port-section">
-              <label className="mn-port-label" htmlFor="mn-port-target-dir">
-                {text('port.targetDir', '目标文件夹')}
-              </label>
+          <section className="mn-port-section">
+            <label className="mn-port-label" htmlFor="mn-port-dir-input">
+              {tab === 'import' ? text('port.sourceDir', 'Markdown 文件夹') : text('port.targetDir', '目标文件夹')}
+            </label>
+            <div className="mn-port-dir-row">
+              <button
+                type="button"
+                className="mn-port-pick-btn"
+                disabled={busy}
+                onClick={() => setPickerOpen(true)}
+              >
+                <span aria-hidden="true">📁</span>
+                <span>{text('port.chooseFolder', '选择文件夹')}</span>
+              </button>
               <input
-                id="mn-port-target-dir"
+                id="mn-port-dir-input"
                 className="mn-port-input"
                 type="text"
-                value={targetDir}
-                onChange={event => setTargetDir(event.target.value)}
-                placeholder={text('port.targetDirPlaceholder', '例如：/Users/me/Documents/My Notion')}
+                value={currentDir}
+                onChange={event => setCurrentDir(event.target.value)}
+                placeholder={
+                  tab === 'import'
+                    ? text('port.sourceDirPlaceholder', '点击左侧「选择文件夹」或粘贴路径')
+                    : text('port.targetDirPlaceholder', '点击左侧「选择文件夹」或粘贴路径')
+                }
                 disabled={busy}
-                autoFocus
               />
-            </section>
-          )}
-
-          {tab === 'import' && (
-            <section className="mn-port-section">
-              <label className="mn-port-label" htmlFor="mn-port-source-dir">
-                {text('port.sourceDir', 'Markdown 文件夹')}
-              </label>
-              <input
-                id="mn-port-source-dir"
-                className="mn-port-input"
-                type="text"
-                value={sourceDir}
-                onChange={event => setSourceDir(event.target.value)}
-                placeholder={text('port.sourceDirPlaceholder', '例如：/Users/me/Documents/Notes')}
-                disabled={busy}
-                autoFocus
-              />
-            </section>
-          )}
+              {currentDir && !busy && (
+                <button
+                  type="button"
+                  className="mn-port-clear-btn"
+                  aria-label={text('common.close', '清除')}
+                  onClick={() => setCurrentDir('')}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          </section>
 
           {(tab === 'export' || tab === 'mirror') && (
             <label className="mn-port-check">
               <input
                 type="checkbox"
                 checked={includeAssets}
-                onChange={event => setIncludeAssets(event.target.checked)}
+                onChange={event => {
+                  setIncludeAssets(event.target.checked)
+                  setResult(null)
+                }}
                 disabled={busy}
               />
               <span>{text('port.includeAssets', '同时导出/镜像图片资源')}</span>
@@ -403,19 +463,60 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
         </div>
 
         <div className="mn-port-foot">
-          <button type="button" className="mn-port-secondary" onClick={onClose} disabled={busy}>
-            {text('common.close', '关闭')}
-          </button>
-          <button
-            type="button"
-            className="mn-port-primary"
-            onClick={() => { void runAction() }}
-            disabled={busy || !actionReady}
-          >
-            {actionLabel()}
-          </button>
+          {result?.ok && !busy ? (
+            <>
+              <button
+                type="button"
+                className="mn-port-secondary"
+                onClick={() => { void runAction() }}
+                disabled={!actionReady}
+              >
+                {againLabel()}
+              </button>
+              <button type="button" className="mn-port-primary" onClick={onClose}>
+                {text('port.done', '完成')}
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="mn-port-secondary" onClick={onClose} disabled={busy}>
+                {text('common.close', '关闭')}
+              </button>
+              <button
+                type="button"
+                className="mn-port-primary"
+                onClick={() => { void runAction() }}
+                disabled={busy || !actionReady}
+              >
+                {actionLabel()}
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {pickerOpen && (
+        <FolderPickerDialog
+          title={
+            tab === 'import'
+              ? text('port.pickerTitleSource', '选择 Markdown 文件夹')
+              : text('port.pickerTitleTarget', '选择目标文件夹')
+          }
+          initialDir={currentDir || undefined}
+          allowCreate={tab !== 'import'}
+          rejectRoot={tab !== 'import'}
+          t={t}
+          onSelect={(selectedPath) => {
+            pickerClosedAtRef.current = Date.now()
+            setCurrentDir(selectedPath)
+            setPickerOpen(false)
+          }}
+          onClose={() => {
+            pickerClosedAtRef.current = Date.now()
+            setPickerOpen(false)
+          }}
+        />
+      )}
 
       <style>{`
         .mn-port-backdrop {
@@ -538,6 +639,61 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
         .mn-port-input:focus {
           border-color: var(--dsw-alias-accent, #4f6df5);
           box-shadow: 0 0 0 3px rgba(79, 109, 245, 0.12);
+        }
+        .mn-port-dir-row {
+          position: relative;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .mn-port-dir-row .mn-port-input {
+          flex: 1;
+          min-width: 0;
+          padding-right: 30px;
+        }
+        .mn-port-pick-btn {
+          flex-shrink: 0;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          min-height: 36px;
+          padding: 0 12px;
+          border-radius: 8px;
+          border: 1px solid var(--dsw-alias-line-l1, rgba(15, 23, 42, 0.16));
+          background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.04));
+          color: inherit;
+          font: inherit;
+          font-size: 12.5px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .mn-port-pick-btn:hover:not(:disabled) {
+          background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.08));
+        }
+        .mn-port-pick-btn:disabled {
+          opacity: 0.45;
+          cursor: not-allowed;
+        }
+        .mn-port-clear-btn {
+          position: absolute;
+          right: 6px;
+          width: 22px;
+          height: 22px;
+          border: 0;
+          border-radius: 5px;
+          background: transparent;
+          color: inherit;
+          opacity: 0.55;
+          font-size: 11px;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .mn-port-clear-btn:hover {
+          opacity: 1;
+          background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.08));
         }
         .mn-port-scopes {
           display: flex;
