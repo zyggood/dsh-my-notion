@@ -6,7 +6,7 @@
   "author": "dsh-plugins-workspace",
   "repository": {
     "type": "git",
-    "url": "https://github.com/zyggood/dsh-my-notion.git"
+    "url": "git+https://github.com/zyggood/dsh-my-notion.git"
   },
   "homepage": "https://github.com/zyggood/dsh-my-notion#readme",
   "bugs": {
