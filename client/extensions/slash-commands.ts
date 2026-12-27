@@ -11,6 +11,7 @@ export interface SlashCommandContext {
   openPageLinkPicker: () => void
   insertInlineDatabase?: () => void
   insertLinkedDatabase?: () => void
+  openAiAssistant?: () => void
 }
 
 export interface SlashCommandItem {
@@ -23,6 +24,17 @@ export interface SlashCommandItem {
 }
 
 export const SLASH_COMMANDS: SlashCommandItem[] = [
+  {
+    id: 'ai',
+    icon: '✦',
+    labelKey: 'block.ai',
+    desc: 'Write, summarize, or brainstorm with AI',
+    keywords: ['ai', 'ask', 'write', 'generate', 'summarize', '写作', '助手', '生成', '总结'],
+    run: ({ editor, range, openAiAssistant }) => {
+      editor.chain().focus().deleteRange(range).run()
+      openAiAssistant?.()
+    },
+  },
   {
     id: 'paragraph',
     icon: '¶',
