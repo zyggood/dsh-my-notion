@@ -76,6 +76,7 @@ import type {
   TFn,
 } from '../types'
 import { BreadcrumbTrail } from './BreadcrumbTrail'
+import { AiInlinePanel } from './AiInlinePanel'
 import { PROPERTY_TYPE_META, PropertyCell, generateId } from './PropertyCell'
 
 interface NotionEditorProps {
@@ -97,6 +98,7 @@ interface NotionEditorProps {
   onOpenDatabasePage?: (pageId: string) => void
   onDatabasesChanged?: () => void
   onRowPropsUpdated?: (pageId: string, props: Record<string, unknown>) => void
+  onAskDshAi?: () => void
   onToast: (message: string) => void
 }
 
@@ -250,7 +252,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     t, bundle, allPages, sidebarCollapsed, hideTopbar = false, topbarLeading = null, topbarExtra = null,
     availableDatabases, dbRefreshKey = 0,
     onExpandSidebar, onNavigatePage, onCreateChildPage, onTrashPage,
-    onPageSaved, onOpenRow, onOpenDatabasePage, onDatabasesChanged, onRowPropsUpdated, onToast,
+    onPageSaved, onOpenRow, onOpenDatabasePage, onDatabasesChanged, onRowPropsUpdated, onAskDshAi, onToast,
   } = props
 
   const page = bundle.page
@@ -268,6 +270,13 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
   const [backlinksOpen, setBacklinksOpen] = useState(true)
   const [dbPickerMode, setDbPickerMode] = useState<'inline' | 'linked' | null>(null)
+  const [aiPanel, setAiPanel] = useState<{
+    mode: 'slash' | 'selection'
+    anchor: { left: number; top: number }
+    selectionRange: { from: number; to: number } | null
+    selectedText: string
+    pageContext: string
+  } | null>(null)
 
   // Parent database metadata for full-page opened database rows
   const [parentDb, setParentDb] = useState<DatabaseSchema | null>(null)
@@ -455,8 +464,26 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       openPageLinkPicker: () => openPageLinkManual(editorInstance),
       insertInlineDatabase: () => setDbPickerMode('inline'),
       insertLinkedDatabase: () => setDbPickerMode('linked'),
+      openAiAssistant: () => {
+        let anchor = { left: 120, top: 180 }
+        try {
+          const coords = editorInstance.view.coordsAtPos(Math.min(range.from, editorInstance.state.doc.content.size))
+          anchor = { left: coords.left, top: coords.bottom + 8 }
+        } catch {
+          // Use default anchor.
+        }
+        const pageText = editorInstance.getText({ blockSeparator: '\n\n' }).slice(0, 8000)
+        setBubble(null)
+        setAiPanel({
+          mode: 'slash',
+          anchor,
+          selectionRange: null,
+          selectedText: '',
+          pageContext: `${title ? `# ${title}\n\n` : ''}${pageText}`,
+        })
+      },
     })
-  }, [openPageLinkManual, onCreateChildPage, page.id, page.spaceId])
+  }, [openPageLinkManual, onCreateChildPage, page.id, page.spaceId, title])
 
   const executePageLink = useCallback((editorInstance: Editor, target: PageMeta, range: { from: number; to: number }) => {
     setTriggerMenu(null)
@@ -1123,6 +1150,18 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
             {saveLabel}
           </span>
           {topbarExtra}
+          {onAskDshAi && (
+            <button
+              type="button"
+              className="mn-topbar-ai-btn mn-no-drag"
+              title={t('ai.askDshTooltip')}
+              aria-label={t('ai.askDsh')}
+              onClick={onAskDshAi}
+            >
+              <span aria-hidden="true">✦</span>
+              <span>{t('ai.askDsh')}</span>
+            </button>
+          )}
           <button
             type="button"
             className={`mn-icon-btn${isFavorite ? ' fav-active' : ''}`}
@@ -1169,6 +1208,19 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
                   {isFullWidth && <span style={{ fontWeight: 700, color: 'var(--dsw-alias-state-business-primary, #4f46e5)' }}>✓</span>}
                 </button>
                 <div className="mn-menu-sep" />
+                {onAskDshAi && (
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      setActionsMenuOpen(false)
+                      onAskDshAi()
+                    }}
+                  >
+                    <span className="mn-menu-icon">✦</span>
+                    <span>{t('ai.askDsh')}</span>
+                  </button>
+                )}
                 <button type="button" className="mn-menu-item" onClick={() => void handleCopyMarkdown()}>
                   <span className="mn-menu-icon">↓</span>
                   <span>{t('page.copyMarkdown')}</span>
@@ -1591,6 +1643,22 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         </div>
       </div>
 
+      {/* Inline AI Assistant Panel (/ai & selection bubble) */}
+      {aiPanel && editor && (
+        <AiInlinePanel
+          t={t}
+          mode={aiPanel.mode}
+          editor={editor}
+          anchor={aiPanel.anchor}
+          selectionRange={aiPanel.selectionRange}
+          selectedText={aiPanel.selectedText}
+          pageContext={aiPanel.pageContext}
+          onClose={() => setAiPanel(null)}
+          onApplied={() => scheduleSave({ contentJson: editor.getJSON() }, true)}
+          onToast={onToast}
+        />
+      )}
+
       {/* Hidden File Inputs */}
       <input
         ref={imageInputRef}
@@ -1676,6 +1744,30 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
           style={{ left: bubble.left, top: bubble.top }}
           onClick={e => e.stopPropagation()}
         >
+          <button
+            type="button"
+            className="mn-bubble-btn ai"
+            title={t('ai.bubbleTooltip')}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => {
+              const { from, to } = editor.state.selection
+              const selected = editor.state.doc.textBetween(from, to, '\n')
+              const pageText = editor.getText({ blockSeparator: '\n\n' }).slice(0, 6000)
+              setAiPanel({
+                mode: 'selection',
+                anchor: { left: bubble.left, top: bubble.top + 42 },
+                selectionRange: { from, to },
+                selectedText: selected,
+                pageContext: `${title ? `# ${title}\n\n` : ''}${pageText}`,
+              })
+              setBubble(null)
+              setBubbleSubmenu(null)
+            }}
+          >
+            <span aria-hidden="true">✦</span>
+            <span>{t('ai.bubbleLabel')}</span>
+          </button>
+          <div className="mn-bubble-sep" />
           <button
             type="button"
             className={`mn-bubble-btn${editor.isActive('bold') ? ' active' : ''}`}

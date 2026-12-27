@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { CURATED_EMOJIS } from '../constants'
+import { notionApi } from '../api'
 import { dbApi } from '../db-api'
 import { ensureDatabaseStyles } from '../db-styles'
 import type {
@@ -45,6 +46,7 @@ export interface DatabaseViewProps {
   onOpenDatabasePage?: (pageId: string) => void
   onTitleChange?: (title: string) => void
   onSchemaChange?: (schema: DatabaseSchema) => void
+  onAskDshAi?: (schema: DatabaseSchema, rows: DatabaseRow[], totalCount: number) => void
 }
 
 export function DatabaseView({
@@ -60,6 +62,7 @@ export function DatabaseView({
   onOpenDatabasePage,
   onTitleChange,
   onSchemaChange,
+  onAskDshAi,
 }: DatabaseViewProps): JSX.Element {
   ensureDatabaseStyles()
 
@@ -82,6 +85,8 @@ export function DatabaseView({
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [aiBusyKeys, setAiBusyKeys] = useState<Set<string>>(() => new Set())
+  const [aiBusyColumnId, setAiBusyColumnId] = useState<string | null>(null)
 
   const [searchInput, setSearchInput] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -214,6 +219,86 @@ export function DatabaseView({
     if (titleSaveTimerRef.current !== null) window.clearTimeout(titleSaveTimerRef.current)
     if (descSaveTimerRef.current !== null) window.clearTimeout(descSaveTimerRef.current)
   }, [])
+
+  const handleTriggerAiAutofillCell = useCallback(async (row: DatabaseRow, property: PropertyDefinition) => {
+    const busyKey = `${row.pageId}:${property.id}`
+    setAiBusyKeys((prev) => {
+      const next = new Set(prev)
+      next.add(busyKey)
+      return next
+    })
+    setError(null)
+    try {
+      const res = await notionApi.runAiAutofill({
+        databaseId,
+        propertyId: property.id,
+        pageIds: [row.pageId],
+        onlyEmpty: false,
+        overwrite: true,
+      })
+      if (!res.ok) {
+        setError(res.error?.message || t('db.aiAutofill.failed'))
+        return
+      }
+      const item = res.value.results.find(r => r.pageId === row.pageId)
+      if (item?.status === 'updated' && item.value !== undefined) {
+        setRows(prev => prev.map(r => (
+          r.pageId === row.pageId
+            ? { ...r, properties: { ...r.properties, [property.id]: item.value } }
+            : r
+        )))
+      } else if (item?.status === 'failed') {
+        setError(item.error || t('db.aiAutofill.failed'))
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('db.aiAutofill.failed'))
+    } finally {
+      setAiBusyKeys((prev) => {
+        const next = new Set(prev)
+        next.delete(busyKey)
+        return next
+      })
+    }
+  }, [databaseId, t])
+
+  const handleRunAiAutofillBatch = useCallback(async (propertyId: string, opts: { onlyEmpty: boolean; overwrite: boolean }) => {
+    setAiBusyColumnId(propertyId)
+    setError(null)
+    try {
+      const res = await notionApi.runAiAutofill({
+        databaseId,
+        propertyId,
+        onlyEmpty: opts.onlyEmpty,
+        overwrite: opts.overwrite,
+        maxRows: 100,
+      })
+      if (!res.ok) {
+        setError(res.error?.message || t('db.aiAutofill.failed'))
+        return
+      }
+      const updates = new Map<string, string>()
+      for (const item of res.value.results) {
+        if (item.status === 'updated' && item.value !== undefined) {
+          updates.set(item.pageId, item.value)
+        }
+      }
+      if (updates.size > 0) {
+        setRows(prev => prev.map(r => (
+          updates.has(r.pageId)
+            ? { ...r, properties: { ...r.properties, [propertyId]: updates.get(r.pageId) } }
+            : r
+        )))
+      }
+      if (res.value.failed > 0 && res.value.updated === 0) {
+        const firstErr = res.value.results.find(r => r.status === 'failed')?.error
+        setError(firstErr || t('db.aiAutofill.failed'))
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('db.aiAutofill.failed'))
+    } finally {
+      setAiBusyColumnId(null)
+    }
+  }, [databaseId, t])
 
   const activeView: DatabaseViewSpec | null = useMemo(() => {
     if (!schema) return null
@@ -743,6 +828,16 @@ export function DatabaseView({
             {isLinked && <span className="mn-db-linked-badge">{t('db.linked')}</span>}
           </div>
           <div className="mn-db-embed-actions">
+            {onAskDshAi && (
+              <button
+                type="button"
+                className="mn-db-btn sm"
+                title={t('ai.askDshTooltip')}
+                onClick={() => onAskDshAi(schema, rows, totalCount)}
+              >
+                ✦ {t('ai.askDsh')}
+              </button>
+            )}
             {onOpenDatabasePage && (
               <button
                 type="button"
@@ -774,6 +869,17 @@ export function DatabaseView({
               value={titleDraft}
               onChange={(e) => handleTitleEdit(e.target.value)}
             />
+            {onAskDshAi && (
+              <button
+                type="button"
+                className="mn-db-btn sm outline"
+                style={{ marginLeft: 'auto', flexShrink: 0 }}
+                title={t('ai.askDshTooltip')}
+                onClick={() => onAskDshAi(schema, rows, totalCount)}
+              >
+                ✦ {t('ai.askDsh')}
+              </button>
+            )}
           </div>
           <input
             type="text"
@@ -849,6 +955,8 @@ export function DatabaseView({
         onUpdateProperties={handleUpdateProperties}
         onCreateRow={() => void handleCreateRow()}
         onOpenDatabasesPicker={() => void loadDatabasesList()}
+        aiBusyColumnId={aiBusyColumnId}
+        onRunAiAutofill={(propId, opts) => void handleRunAiAutofillBatch(propId, opts)}
         t={t}
       />
 
@@ -933,6 +1041,10 @@ export function DatabaseView({
             onSortColumn={handleSortColumn}
             onResizeColumn={handleResizeColumn}
             onChangeAggregation={handleChangeAggregation}
+            onTriggerAiAutofill={(row, prop) => void handleTriggerAiAutofillCell(row, prop)}
+            onRunAiAutofillBatch={(propId, opts) => void handleRunAiAutofillBatch(propId, opts)}
+            aiBusyKeys={aiBusyKeys}
+            aiBusyColumnId={aiBusyColumnId}
             t={t}
           />
         )}

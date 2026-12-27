@@ -84,6 +84,73 @@ export interface CreateDirectoryResult {
   name: string
 }
 
+export interface AiModelOption {
+  provider: string
+  providerName: string
+  id: string
+  name: string
+}
+
+export interface AiStatusResult {
+  available: boolean
+  defaultModel: { provider: string; model: string } | null
+  models: AiModelOption[]
+  reason?: string
+}
+
+export type AiStreamAction =
+  | 'custom'
+  | 'continue'
+  | 'summarize'
+  | 'action_items'
+  | 'outline'
+  | 'improve'
+  | 'shorter'
+  | 'longer'
+  | 'translate'
+
+export interface AiStreamInput {
+  action: AiStreamAction
+  prompt?: string
+  selection?: string
+  pageContext?: string
+  targetLanguage?: string
+  model?: { provider: string; model: string } | null
+  maxTokens?: number
+}
+
+export interface AiStreamCallbacks {
+  onDelta: (delta: string) => void
+  onReasoning?: (delta: string) => void
+  onDone?: (payload: { text: string; finishReason?: string; route?: { provider: string; model: string } | null }) => void
+  onError?: (error: { code: string; message: string }) => void
+  signal?: AbortSignal
+}
+
+export interface AiAutofillInput {
+  databaseId: string
+  propertyId: string
+  pageIds?: string[]
+  onlyEmpty?: boolean
+  overwrite?: boolean
+  maxRows?: number
+  model?: { provider: string; model: string } | null
+}
+
+export interface AiAutofillResult {
+  databaseId: string
+  propertyId: string
+  updated: number
+  skipped: number
+  failed: number
+  results: Array<{
+    pageId: string
+    status: 'updated' | 'skipped' | 'failed'
+    value?: string
+    error?: string
+  }>
+}
+
 async function postJson<T>(path: string, body: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, {
     method: 'POST',
@@ -105,12 +172,13 @@ async function postJson<T>(path: string, body: Record<string, unknown> = {}, sig
  * Like {@link postJson}, but resolves the raw envelope so callers can render
  * host errors (`{ ok: false, error }`) instead of catching exceptions.
  */
-async function postEnvelope<T>(path: string, body: Record<string, unknown> = {}): Promise<ApiEnvelope<T>> {
+async function postEnvelope<T>(path: string, body: Record<string, unknown> = {}, signal?: AbortSignal): Promise<ApiEnvelope<T>> {
   try {
     const res = await fetch(path, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
+      signal,
     })
     const envelope = await res.json().catch(() => null)
     if (!envelope || typeof envelope !== 'object') {
@@ -320,5 +388,118 @@ export const notionApi = {
 
   createDirectory(input: { parentDir: string; name: string }) {
     return postEnvelope<CreateDirectoryResult>('/api/dsh-my-notion/fs/mkdir', input)
+  },
+
+  aiStatus(signal?: AbortSignal) {
+    return postJson<AiStatusResult>('/api/dsh-my-notion/ai/status', {}, signal)
+  },
+
+  runAiAutofill(input: AiAutofillInput, signal?: AbortSignal) {
+    return postEnvelope<AiAutofillResult>('/api/dsh-my-notion/ai/autofill', input as unknown as Record<string, unknown>, signal)
+  },
+
+  async streamAi(input: AiStreamInput, callbacks: AiStreamCallbacks): Promise<void> {
+    const { onDelta, onReasoning, onDone, onError, signal } = callbacks
+    let res: Response
+    try {
+      res = await fetch('/api/dsh-my-notion/ai/stream', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+        signal,
+      })
+    } catch (err) {
+      if (signal?.aborted) return
+      onError?.({
+        code: 'network-error',
+        message: err instanceof Error ? err.message : String(err),
+      })
+      return
+    }
+
+    const contentType = res.headers.get('content-type') || ''
+    if (!res.ok || !contentType.includes('text/event-stream')) {
+      const envelope = await res.json().catch(() => null)
+      const err = envelope?.error
+      onError?.({
+        code: typeof err?.code === 'string' ? err.code : `http-${res.status}`,
+        message: typeof err?.message === 'string' ? err.message : `HTTP ${res.status}`,
+      })
+      return
+    }
+
+    if (!res.body) {
+      onError?.({ code: 'empty-stream', message: 'Empty AI response stream' })
+      return
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let fullText = ''
+    let sawDone = false
+
+    const handleFrame = (rawFrame: string) => {
+      for (const line of rawFrame.split(/\r?\n/)) {
+        if (!line.startsWith('data:')) continue
+        const jsonText = line.slice(5).trim()
+        if (!jsonText) continue
+        let event: any
+        try {
+          event = JSON.parse(jsonText)
+        } catch {
+          continue
+        }
+        if (event.type === 'delta' && typeof event.text === 'string') {
+          fullText += event.text
+          onDelta(event.text)
+        } else if (event.type === 'reasoning' && typeof event.text === 'string') {
+          onReasoning?.(event.text)
+        } else if (event.type === 'done') {
+          sawDone = true
+          onDone?.({
+            text: typeof event.text === 'string' ? event.text : fullText,
+            finishReason: event.finishReason,
+            route: event.route ?? null,
+          })
+        } else if (event.type === 'error') {
+          sawDone = true
+          onError?.({
+            code: typeof event.code === 'string' ? event.code : 'ai-failed',
+            message: typeof event.message === 'string' ? event.message : 'AI generation failed',
+          })
+        }
+      }
+    }
+
+    try {
+      while (true) {
+        if (signal?.aborted) break
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const parts = buffer.split(/\r?\n\r?\n/)
+        buffer = parts.pop() ?? ''
+        for (const frame of parts) handleFrame(frame)
+      }
+      buffer += decoder.decode()
+      if (buffer.trim()) handleFrame(buffer)
+      if (!sawDone && !signal?.aborted) {
+        onDone?.({ text: fullText })
+      }
+    } catch (err) {
+      if (!signal?.aborted) {
+        onError?.({
+          code: 'stream-error',
+          message: err instanceof Error ? err.message : String(err),
+        })
+      }
+    } finally {
+      try {
+        reader.releaseLock()
+      } catch {
+        // Ignore already released reader.
+      }
+    }
   },
 }

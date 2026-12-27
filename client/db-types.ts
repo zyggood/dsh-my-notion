@@ -82,6 +82,16 @@ export interface StatusGroup {
 
 export type NumberFormat = 'plain' | 'percent' | 'currency'
 
+export type AiAutofillMode = 'summary' | 'extract' | 'translate' | 'action_items' | 'custom'
+
+export interface AiAutofillConfig {
+  mode: AiAutofillMode
+  prompt: string
+  sourcePropertyIds?: string[]
+  includePageBody?: boolean
+  model?: { provider: string; model: string } | null
+}
+
 export interface PropertyDefinition {
   id: string
   name: string
@@ -95,6 +105,7 @@ export interface PropertyDefinition {
   relationPropertyId?: string | null
   targetPropertyId?: string | null
   rollupFunction?: RollupFunction
+  aiAutofill?: AiAutofillConfig
   width?: number
 }
 

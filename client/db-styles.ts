@@ -1819,6 +1819,111 @@ ${STYLE_TOKENS}
 .mn-main.mn-embedded-peek .mn-title-input {
   font-size: 26px;
 }
+
+/* ---- Phase 4: AI Autofill Column ---------------------------------------- */
+
+.mn-db-ai-cell {
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.mn-db-ai-busy {
+  opacity: 0.78;
+  animation: mn-pulse 1.2s ease-in-out infinite;
+}
+
+.mn-db-ai-trigger-btn {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--mn-accent, #4f46e5) 35%, transparent);
+  cursor: pointer;
+  font-size: 11.5px;
+  transition: background-color 120ms, opacity 120ms;
+}
+
+.mn-db-ai-trigger-btn:hover {
+  background: color-mix(in srgb, var(--mn-accent, #4f46e5) 18%, transparent);
+}
+
+.mn-db-ai-regen-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--mn-accent, #4f46e5);
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity 120ms, background-color 120ms;
+}
+
+.mn-db-ai-cell:hover .mn-db-ai-regen-btn,
+.mn-db-ai-regen-btn:focus-visible {
+  opacity: 0.9;
+}
+
+.mn-db-ai-regen-btn:hover {
+  background: color-mix(in srgb, var(--mn-accent, #4f46e5) 12%, transparent);
+  opacity: 1;
+}
+
+.mn-db-th-ai-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--mn-accent, #4f46e5);
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  cursor: pointer;
+  margin-left: auto;
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+.mn-db-th-ai-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--mn-accent, #4f46e5) 12%, transparent);
+  opacity: 1;
+}
+
+.mn-db-ai-config {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mn-db-ai-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 110px;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+
+.mn-db-ai-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mn-db-ai-batch-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 2px;
+}
 `
 
 const DB_STYLE_ATTR = 'dsh-my-notion-database'

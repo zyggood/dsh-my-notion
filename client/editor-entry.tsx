@@ -12,6 +12,7 @@ import en from '../locale/en.json'
 import zh from '../locale/zh.json'
 
 import { notionApi } from './api'
+import { buildDatabaseChatPrompt, buildPageChatPrompt, startDshChatWithContext } from './ai-bridge'
 import { BreadcrumbTrail } from './components/BreadcrumbTrail'
 import { DatabaseView } from './components/DatabaseView'
 import { DataPortabilityModal } from './components/DataPortabilityModal'
@@ -479,6 +480,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     onClearPendingAction,
     onTreeSync,
     subscribeExternalTrash,
+    hostCtx,
   } = props
 
   ensureEditorStyles()
@@ -503,6 +505,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   const [peekDatabase, setPeekDatabase] = useState<DatabaseSchema | null>(null)
   const [peekRow, setPeekRow] = useState<DatabaseRow | null>(null)
   const [peekRelationTargets, setPeekRelationTargets] = useState<Record<string, RelationTargetItem[]>>({})
+  const [peekAiBusyKeys, setPeekAiBusyKeys] = useState<Set<string>>(() => new Set())
 
   const [sidebarWidth, setSidebarWidth] = useState(258)
   const [drawerPinned, setDrawerPinned] = useState<boolean>(() => readInitialDrawerPinned())
@@ -1180,10 +1183,79 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     }
   }
 
+  const handlePeekTriggerAiAutofill = useCallback(async (row: DatabaseRow, property: PropertyDefinition) => {
+    if (!peekDatabase) return
+    const key = `${row.pageId}:${property.id}`
+    setPeekAiBusyKeys((prev) => {
+      const next = new Set(prev)
+      next.add(key)
+      return next
+    })
+    try {
+      const res = await notionApi.runAiAutofill({
+        databaseId: peekDatabase.id,
+        propertyId: property.id,
+        pageIds: [row.pageId],
+        onlyEmpty: false,
+        overwrite: true,
+      })
+      if (!res.ok) {
+        showToast(res.error?.message || t('db.aiAutofill.failed'))
+        return
+      }
+      const item = res.value.results.find(r => r.pageId === row.pageId)
+      if (item?.status === 'updated' && item.value !== undefined) {
+        setPeekRow(prev => (prev && prev.pageId === row.pageId
+          ? { ...prev, properties: { ...prev.properties, [property.id]: item.value } }
+          : prev))
+        setDbRefreshKey(k => k + 1)
+      } else if (item?.status === 'failed') {
+        showToast(item.error || t('db.aiAutofill.failed'))
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('db.aiAutofill.failed'))
+    } finally {
+      setPeekAiBusyKeys((prev) => {
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
+    }
+  }, [peekDatabase, showToast, t])
+
   const activeSpace = useMemo(
     () => spaces.find(s => s.id === activeSpaceId) ?? spaces[0] ?? null,
     [spaces, activeSpaceId],
   )
+
+  const boundWorkspaceId = useMemo(() => {
+    const boundPath = normalizeWsPath(activeSpace?.boundWorkspacePath)
+    if (!boundPath) return null
+    const match = workspaces.find(w => normalizeWsPath(w.path) === boundPath)
+    return match?.id ?? null
+  }, [activeSpace?.boundWorkspacePath, workspaces])
+
+  const handleAskDshAiForPage = useCallback(async (page: PageMeta) => {
+    try {
+      const mdRes = await notionApi.exportMarkdown(page.id)
+      const space = spaces.find(s => s.id === page.spaceId) ?? activeSpace
+      const prompt = buildPageChatPrompt({ page, space, markdown: mdRes.markdown })
+      const res = await startDshChatWithContext(hostCtx, { workspaceId: boundWorkspaceId, prompt })
+      showToast(res.mode === 'session' ? t('ai.askDshOpened') : t('ai.askDshCopied'))
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('common.error'))
+    }
+  }, [activeSpace, boundWorkspaceId, hostCtx, showToast, spaces, t])
+
+  const handleAskDshAiForDatabase = useCallback(async (schema: DatabaseSchema, rows: DatabaseRow[], totalCount: number) => {
+    try {
+      const prompt = buildDatabaseChatPrompt({ schema, rows, totalCount })
+      const res = await startDshChatWithContext(hostCtx, { workspaceId: boundWorkspaceId, prompt })
+      showToast(res.mode === 'session' ? t('ai.askDshOpened') : t('ai.askDshCopied'))
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('common.error'))
+    }
+  }, [boundWorkspaceId, hostCtx, showToast, t])
 
   const unboundWorkspaces = useMemo(() => {
     const boundKeys = new Set(spaces.map(s => normalizeWsPath(s.boundWorkspacePath)).filter(Boolean))
@@ -1397,6 +1469,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
                 refreshKey={dbRefreshKey}
                 onOpenRow={handleOpenRow}
                 onOpenDatabasePage={id => void openPage(id)}
+                onAskDshAi={(schema, rows, totalCount) => void handleAskDshAiForDatabase(schema, rows, totalCount)}
                 onTitleChange={(nextTitle) => {
                   setPages(prev => prev.map(p => (p.id === currentBundle.page.id ? { ...p, title: nextTitle } : p)))
                   setCurrentBundle(prev => (prev ? { ...prev, page: { ...prev.page, title: nextTitle } } : prev))
@@ -1443,6 +1516,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
             onOpenDatabasePage={id => void openPage(id)}
             onDatabasesChanged={() => void refreshDatabases()}
             onRowPropsUpdated={() => setDbRefreshKey(k => k + 1)}
+            onAskDshAi={() => void handleAskDshAiForPage(currentBundle.page)}
             onToast={showToast}
           />
         )
@@ -1506,6 +1580,8 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
           onClose={closePeek}
           onOpenFullPage={(pid) => handleOpenRow(pid, 'full')}
           onUpdateProperty={peekDatabase ? (pid, prop, val) => void handlePeekUpdateProperty(pid, prop, val) : undefined}
+          onTriggerAiAutofill={peekDatabase ? (row, prop) => void handlePeekTriggerAiAutofill(row, prop) : undefined}
+          aiBusyKeys={peekAiBusyKeys}
           onCreateOption={peekDatabase ? handlePeekCreateOption : undefined}
           renderPageEditor={(pid) => (
             peekBundle && peekBundle.page.id === pid ? (

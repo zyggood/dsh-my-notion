@@ -372,6 +372,8 @@ export interface PropertyCellProps {
   onChange: (nextValue: unknown) => void
   onCreateOption?: (propertyId: string, label: string, color: OptionColor) => Promise<PropertyOption | null> | PropertyOption | null
   onOpenRow?: (pageId: string, mode: 'peek' | 'full') => void
+  onTriggerAiAutofill?: (row: DatabaseRow, property: PropertyDefinition) => void
+  aiGenerating?: boolean
   t?: TFn
 }
 
@@ -386,6 +388,8 @@ export function PropertyCell({
   onChange,
   onCreateOption,
   onOpenRow,
+  onTriggerAiAutofill,
+  aiGenerating = false,
   t,
 }: PropertyCellProps): JSX.Element {
   const tx = (key: string, fallback: string, params?: Record<string, string | number>) =>
@@ -406,7 +410,6 @@ export function PropertyCell({
     readOnly ||
     property.type === 'created_time' ||
     property.type === 'updated_time' ||
-    property.type === 'ai_autofill' ||
     property.type === 'formula' ||
     property.type === 'rollup'
 
@@ -1098,15 +1101,86 @@ export function PropertyCell({
     )
   }
 
-  // ---- AI Autofill placeholder badge --------------------------------------
+  // ---- AI Autofill active cell (edit + single-row trigger) ----------------
   if (property.type === 'ai_autofill') {
     const text = typeof value === 'string' && value.trim() ? value : null
+    if (aiGenerating) {
+      return (
+        <div ref={cellRef} className={`mn-db-cell readonly${compact ? ' compact' : ''}`}>
+          <span className="mn-db-pill ai mn-db-ai-busy">
+            ✦ {tx('db.aiAutofill.generating', 'Generating…')}
+          </span>
+        </div>
+      )
+    }
+    if (editing && !readOnly && !compact) {
+      return (
+        <div ref={cellRef} className="mn-db-cell editing" onClick={(e) => e.stopPropagation()}>
+          <input
+            type="text"
+            className="mn-db-cell-input"
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => {
+              setEditing(false)
+              if (draft !== (text ?? '')) onChange(draft)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                setEditing(false)
+                if (draft !== (text ?? '')) onChange(draft)
+              } else if (e.key === 'Escape') {
+                setEditing(false)
+              }
+            }}
+          />
+        </div>
+      )
+    }
     return (
-      <div ref={cellRef} className={`mn-db-cell readonly${compact ? ' compact' : ''}`}>
+      <div
+        ref={cellRef}
+        className={`mn-db-cell mn-db-ai-cell${compact ? ' compact' : ''}${readOnly ? ' readonly' : ''}`}
+        onClick={(e) => {
+          if (readOnly || compact || !text) return
+          e.stopPropagation()
+          setDraft(text)
+          setEditing(true)
+        }}
+      >
         {text ? (
-          <span className="mn-db-cell-text" style={{ fontSize: 12.5 }}>{text}</span>
+          <>
+            <span className="mn-db-cell-text" style={{ fontSize: 12.5 }} title={text}>{text}</span>
+            {onTriggerAiAutofill && !readOnly && !compact && (
+              <button
+                type="button"
+                className="mn-db-ai-regen-btn"
+                title={tx('db.aiAutofill.regenerate', 'Regenerate with AI')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onTriggerAiAutofill(row, property)
+                }}
+              >
+                ✦
+              </button>
+            )}
+          </>
+        ) : onTriggerAiAutofill && !readOnly && !compact ? (
+          <button
+            type="button"
+            className="mn-db-pill ai mn-db-ai-trigger-btn"
+            title={tx('db.aiAutofill.generate', 'Generate with AI')}
+            onClick={(e) => {
+              e.stopPropagation()
+              onTriggerAiAutofill(row, property)
+            }}
+          >
+            ✦ {tx('db.aiAutofill.generateShort', 'Generate')}
+          </button>
         ) : (
-          <span className="mn-db-pill ai" title={tx('db.cell.aiAutofillSoon', 'AI autofill coming soon')}>
+          <span className="mn-db-pill ai">
             ✦ {tx('db.propType.ai_autofill', 'AI autofill')}
           </span>
         )}

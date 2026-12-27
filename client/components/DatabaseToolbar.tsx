@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from 'react'
 import { VALID_ROLLUP_FUNCTIONS } from '../../lib/rollup.js'
 import { dbApi } from '../db-api'
 import type {
+  AiAutofillConfig,
+  AiAutofillMode,
   CardCoverSource,
   DatabaseListItem,
   DatabaseSchema,
@@ -89,6 +91,8 @@ export interface DatabaseToolbarProps {
   onUpdateProperties: (nextProperties: PropertyDefinition[]) => void
   onCreateRow: () => void
   onOpenDatabasesPicker?: () => void
+  aiBusyColumnId?: string | null
+  onRunAiAutofill?: (propertyId: string, opts: { onlyEmpty: boolean; overwrite: boolean }) => void
   t?: TFn
 }
 
@@ -106,6 +110,8 @@ export function DatabaseToolbar({
   onUpdateProperties,
   onCreateRow,
   onOpenDatabasesPicker,
+  aiBusyColumnId = null,
+  onRunAiAutofill,
   t,
 }: DatabaseToolbarProps): JSX.Element {
   const tx = (key: string, fallback: string, params?: Record<string, string | number>) =>
@@ -373,6 +379,14 @@ export function DatabaseToolbar({
       newProp.relationPropertyId = sortedProps.find(p => p.type === 'relation')?.id ?? null
       newProp.targetPropertyId = null
       newProp.rollupFunction = 'count_all'
+    } else if (newPropType === 'ai_autofill') {
+      newProp.aiAutofill = {
+        mode: 'summary',
+        prompt: '',
+        sourcePropertyIds: [],
+        includePageBody: true,
+        model: null,
+      }
     }
     const nextProps = [...sortedProps, newProp]
     onUpdateProperties(nextProps)
@@ -1159,6 +1173,111 @@ export function DatabaseToolbar({
                                 {relationProps.length === 0 && (
                                   <div style={{ fontSize: 11.5, opacity: 0.65 }}>
                                     {tx('db.rollup.noRelationProperty', 'Add a relation property first.')}
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })()}
+
+                          {prop.type === 'ai_autofill' && (() => {
+                            const cfg: AiAutofillConfig = prop.aiAutofill ?? {
+                              mode: 'summary',
+                              prompt: '',
+                              sourcePropertyIds: [],
+                              includePageBody: true,
+                              model: null,
+                            }
+                            const selectedSources = new Set(cfg.sourcePropertyIds ?? [])
+                            const otherProps = sortedProps.filter(p => p.id !== prop.id && p.type !== 'ai_autofill' && p.type !== 'title')
+                            const busy = aiBusyColumnId === prop.id
+                            const patchAi = (partial: Partial<AiAutofillConfig>) => {
+                              updateProperty(prop.id, { aiAutofill: { ...cfg, ...partial } })
+                            }
+                            return (
+                              <div className="mn-db-ai-config">
+                                <div>
+                                  <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                                    {tx('db.aiAutofill.mode', 'Generation mode')}
+                                  </div>
+                                  <select
+                                    className="mn-db-select"
+                                    style={{ width: '100%' }}
+                                    value={cfg.mode}
+                                    onChange={(e) => patchAi({ mode: e.target.value as AiAutofillMode })}
+                                  >
+                                    <option value="summary">{tx('db.aiAutofill.mode.summary', 'Summary')}</option>
+                                    <option value="extract">{tx('db.aiAutofill.mode.extract', 'Extract keywords')}</option>
+                                    <option value="translate">{tx('db.aiAutofill.mode.translate', 'Translate (ZH ↔ EN)')}</option>
+                                    <option value="action_items">{tx('db.aiAutofill.mode.action_items', 'Action items')}</option>
+                                    <option value="custom">{tx('db.aiAutofill.mode.custom', 'Custom instruction')}</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                                    {tx('db.aiAutofill.prompt', 'Custom prompt')}
+                                  </div>
+                                  <textarea
+                                    className="mn-db-input"
+                                    rows={2}
+                                    style={{ width: '100%', minHeight: 48, resize: 'vertical', fontSize: 12 }}
+                                    placeholder={tx('db.aiAutofill.promptPlaceholder', 'Optional guidance for AI output…')}
+                                    value={cfg.prompt}
+                                    onChange={(e) => patchAi({ prompt: e.target.value })}
+                                  />
+                                </div>
+                                {otherProps.length > 0 && (
+                                  <div>
+                                    <div className="mn-db-menu-label" style={{ paddingLeft: 0 }}>
+                                      {tx('db.aiAutofill.sources', 'Source fields (none = all)')}
+                                    </div>
+                                    <div className="mn-db-ai-sources">
+                                      {otherProps.map(op => {
+                                        const checked = selectedSources.has(op.id)
+                                        return (
+                                          <label key={op.id} className="mn-db-ai-check">
+                                            <input
+                                              type="checkbox"
+                                              checked={checked}
+                                              onChange={() => {
+                                                const next = new Set(selectedSources)
+                                                if (checked) next.delete(op.id)
+                                                else next.add(op.id)
+                                                patchAi({ sourcePropertyIds: Array.from(next) })
+                                              }}
+                                            />
+                                            <span>{op.name}</span>
+                                          </label>
+                                        )
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                                <label className="mn-db-ai-check">
+                                  <input
+                                    type="checkbox"
+                                    checked={cfg.includePageBody !== false}
+                                    onChange={(e) => patchAi({ includePageBody: e.target.checked })}
+                                  />
+                                  <span>{tx('db.aiAutofill.includeBody', 'Include page body content')}</span>
+                                </label>
+                                {onRunAiAutofill && (
+                                  <div className="mn-db-ai-batch-row">
+                                    <button
+                                      type="button"
+                                      className="mn-db-btn sm outline"
+                                      disabled={busy}
+                                      onClick={() => onRunAiAutofill(prop.id, { onlyEmpty: true, overwrite: false })}
+                                    >
+                                      {busy ? tx('db.aiAutofill.generating', 'Generating…') : `✦ ${tx('db.aiAutofill.fillEmpty', 'Fill empty')}`}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="mn-db-btn sm"
+                                      disabled={busy}
+                                      onClick={() => onRunAiAutofill(prop.id, { onlyEmpty: false, overwrite: true })}
+                                    >
+                                      ↻ {tx('db.aiAutofill.regenAll', 'Regenerate all')}
+                                    </button>
                                   </div>
                                 )}
                               </div>

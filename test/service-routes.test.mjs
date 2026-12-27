@@ -47,9 +47,9 @@ async function post(routePath, body = {}) {
 }
 
 describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
-  it('registers every required route path (37 total)', () => {
+  it('registers every required route path (40 total)', () => {
     const routes = Object.values(ROUTES)
-    assert.equal(routes.length, 37, `expected 37 routes, got ${routes.length}`)
+    assert.equal(routes.length, 40, `expected 40 routes, got ${routes.length}`)
     for (const route of routes) {
       assert.ok(byPath.has(route), `route not registered: ${route}`)
     }
@@ -370,5 +370,70 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     const traversal = await post(ROUTES.fsMkdir, { parentDir: browseRoot, name: '../escape' })
     assert.equal(traversal.res.status, 400)
     assert.equal(traversal.json.ok, false)
+  })
+
+  it('handles ai/status, ai/stream (SSE & unavailable), and ai/autofill routes', async () => {
+    // Default test fixture has no aiRuntime mounted -> graceful unavailable responses.
+    const st = await post(ROUTES.aiStatus)
+    assert.equal(st.res.status, 200)
+    assert.equal(st.json.ok, true)
+    assert.equal(st.json.value.available, false)
+
+    const streamUnavailable = await post(ROUTES.aiStream, { action: 'summarize', selection: 'hello' })
+    assert.equal(streamUnavailable.res.status, 503)
+    assert.equal(streamUnavailable.json.ok, false)
+    assert.equal(streamUnavailable.json.error.code, 'dsh-unavailable')
+
+    // With a mock aiRuntime, verify real SSE framing.
+    const fakeChunk = path.join(tmpDir, 'editor-chunk.js')
+    const mockAiRuntime = {
+      getStatus: async () => ({ available: true, defaultModel: { provider: 'ds', model: 'chat' }, models: [] }),
+      resolveRoute: async () => ({ provider: 'ds', model: 'chat' }),
+      streamText: async function* () {
+        yield { type: 'delta', text: 'Part 1 ' }
+        yield { type: 'delta', text: 'Part 2' }
+        yield { type: 'done', text: 'Part 1 Part 2', usage: null, finishReason: 'stop', route: { provider: 'ds', model: 'chat' } }
+      },
+      completeText: async () => ({ text: 'Auto summary', usage: null, finishReason: 'stop', route: { provider: 'ds', model: 'chat' } }),
+    }
+    const aiService = createNotionService({
+      store,
+      readWorkspaces: () => [],
+      getChunkInfo: () => ({ version: '0.1.0', hash: 'test' }),
+      aiRuntime: mockAiRuntime,
+    })
+    const aiDefs = new Map(createRouteDefs({ service: aiService, chunkReader: createChunkReader(fakeChunk, '0.1.0') }).map(d => [d.path, d]))
+
+    const sseRes = await aiDefs.get(ROUTES.aiStream).fetch(new Request(`http://localhost${ROUTES.aiStream}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'improve', selection: 'draft text' }),
+    }))
+    assert.equal(sseRes.status, 200)
+    assert.ok(sseRes.headers.get('content-type')?.includes('text/event-stream'))
+    const rawSse = await sseRes.text()
+    assert.ok(rawSse.includes('"type":"delta","text":"Part 1 "'))
+    assert.ok(rawSse.includes('"type":"done","text":"Part 1 Part 2"'))
+
+    // Autofill route against a real database column
+    const sp = store.listSpaces()[0]
+    const dbRes = store.createDatabase({ spaceId: sp.id, title: 'AI DB', template: 'blank' })
+    const dbId = dbRes.value.database.id
+    store.updateDatabase(dbId, {
+      properties: [
+        { id: 'title', name: 'Title', type: 'title', sortOrder: 1000 },
+        { id: 'ai_col', name: 'AI', type: 'ai_autofill', sortOrder: 2000, aiAutofill: { mode: 'summary', prompt: '' } },
+      ],
+    })
+    store.createDatabaseRow({ databaseId: dbId, title: 'Row A' })
+    const afRes = await aiDefs.get(ROUTES.aiAutofill).fetch(new Request(`http://localhost${ROUTES.aiAutofill}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ databaseId: dbId, propertyId: 'ai_col' }),
+    }))
+    const afJson = await afRes.json()
+    assert.equal(afRes.status, 200)
+    assert.equal(afJson.ok, true)
+    assert.equal(afJson.value.updated, 1)
   })
 })
