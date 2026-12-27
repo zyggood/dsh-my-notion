@@ -7,3 +7,4 @@ node_modules/
 *.sqlite-shm
 .mock/
 .ptc-repl-*
+media/
