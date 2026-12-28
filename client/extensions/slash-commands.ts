@@ -154,6 +154,33 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     },
   },
   {
+    id: 'math',
+    icon: '∑',
+    labelKey: 'block.math',
+    desc: 'Display LaTeX math equation',
+    keywords: ['math', 'latex', 'katex', 'equation', 'formula', '数学', '公式'],
+    run: ({ editor, range }) => {
+      editor.chain().focus().deleteRange(range).insertContent({
+        type: 'mathBlock',
+        attrs: { latex: '' },
+      }).run()
+    },
+  },
+  {
+    id: 'mermaid',
+    icon: '◇',
+    labelKey: 'block.mermaid',
+    desc: 'Flowchart, sequence, or state diagram',
+    keywords: ['mermaid', 'diagram', 'flowchart', 'sequence', 'chart', '图表', '流程图', '时序图'],
+    run: ({ editor, range }) => {
+      editor.chain().focus().deleteRange(range).insertContent({
+        type: 'codeBlock',
+        attrs: { language: 'mermaid' },
+        content: [{ type: 'text', text: 'flowchart TD\n  A[Start] --> B[End]' }],
+      }).run()
+    },
+  },
+  {
     id: 'divider',
     icon: '—',
     labelKey: 'block.divider',
@@ -229,6 +256,16 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     run: ({ editor, range, openPageLinkPicker }) => {
       editor.chain().focus().deleteRange(range).run()
       openPageLinkPicker()
+    },
+  },
+  {
+    id: 'table',
+    icon: '⊞',
+    labelKey: 'block.table',
+    desc: 'Simple rows & columns table',
+    keywords: ['table', 'simple', 'grid', 'rows', 'columns', '表格', '简单表格', '普通表格'],
+    run: ({ editor, range }) => {
+      editor.chain().focus().deleteRange(range).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
     },
   },
   {

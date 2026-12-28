@@ -6,6 +6,7 @@
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { common, createLowlight } from 'lowlight'
 
+import { renderMermaidSvg } from '../../lib/mermaid-render.js'
 import type { TFn } from '../types'
 
 const lowlight = createLowlight(common)
@@ -36,6 +37,7 @@ export const CODE_LANGUAGES: readonly CodeLanguageOption[] = [
   { value: 'bash', label: 'Bash' },
   { value: 'shell', label: 'Shell' },
   { value: 'markdown', label: 'Markdown' },
+  { value: 'mermaid', label: 'Mermaid' },
   { value: 'diff', label: 'Diff' },
   { value: 'php', label: 'PHP' },
   { value: 'ruby', label: 'Ruby' },
@@ -125,6 +127,7 @@ export function createNotionCodeBlock(getT: () => TFn) {
       return ({ node, editor, getPos }) => {
         let latestNode = node
         let copyTimer: number | null = null
+        let mermaidMode: 'preview' | 'split' | 'code' = node.textContent.trim() ? 'preview' : 'split'
 
         const dom = document.createElement('div')
         dom.className = 'mn-codeblock'
@@ -133,6 +136,12 @@ export function createNotionCodeBlock(getT: () => TFn) {
         const bar = document.createElement('div')
         bar.className = 'mn-codeblock-bar'
         bar.contentEditable = 'false'
+
+        const barLeft = document.createElement('div')
+        barLeft.className = 'mn-codeblock-bar-left'
+
+        const barRight = document.createElement('div')
+        barRight.className = 'mn-codeblock-bar-right'
 
         const select = document.createElement('select')
         select.className = 'mn-codeblock-lang'
@@ -143,6 +152,36 @@ export function createNotionCodeBlock(getT: () => TFn) {
           opt.value = lang.value
           opt.textContent = lang.value === '' ? getT()('codeBlock.plainText') : lang.label
           select.appendChild(opt)
+        }
+
+        const modeWrap = document.createElement('div')
+        modeWrap.className = 'mn-codeblock-modes'
+        const modeButtons: Record<'preview' | 'split' | 'code', HTMLButtonElement> = {
+          preview: document.createElement('button'),
+          split: document.createElement('button'),
+          code: document.createElement('button'),
+        }
+        const modeLabels: Array<{ id: 'preview' | 'split' | 'code'; key: string }> = [
+          { id: 'preview', key: 'codeBlock.preview' },
+          { id: 'split', key: 'codeBlock.split' },
+          { id: 'code', key: 'codeBlock.code' },
+        ]
+        for (const m of modeLabels) {
+          const btn = modeButtons[m.id]
+          btn.type = 'button'
+          btn.className = 'mn-codeblock-mode-btn'
+          btn.textContent = getT()(m.key)
+          btn.addEventListener('mousedown', (e) => {
+            e.preventDefault()
+            e.stopPropagation()
+          })
+          btn.addEventListener('click', (e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            mermaidMode = m.id
+            syncMermaidView()
+          })
+          modeWrap.appendChild(btn)
         }
 
         let customOption: HTMLOptionElement | null = null
@@ -180,8 +219,40 @@ export function createNotionCodeBlock(getT: () => TFn) {
           code.className = normalized ? `hljs language-${normalized}` : 'hljs'
         }
 
+        const mermaidPreview = document.createElement('div')
+        mermaidPreview.className = 'mn-mermaid-preview'
+        mermaidPreview.contentEditable = 'false'
+
+        const syncMermaidView = () => {
+          const isMermaid = normalizeLanguage(latestNode.attrs.language) === 'mermaid'
+          modeWrap.style.display = isMermaid ? 'inline-flex' : 'none'
+          dom.classList.toggle('is-mermaid', isMermaid)
+          dom.dataset.mermaidMode = isMermaid ? mermaidMode : ''
+          if (!isMermaid) {
+            mermaidPreview.style.display = 'none'
+            pre.style.display = ''
+            return
+          }
+          for (const id of ['preview', 'split', 'code'] as const) {
+            modeButtons[id].classList.toggle('active', mermaidMode === id)
+          }
+          pre.style.display = mermaidMode === 'preview' ? 'none' : ''
+          mermaidPreview.style.display = mermaidMode === 'code' ? 'none' : 'flex'
+          if (mermaidMode !== 'code') {
+            const res = renderMermaidSvg(latestNode.textContent)
+            if (res.ok) {
+              mermaidPreview.classList.remove('error')
+              mermaidPreview.innerHTML = res.svg
+            } else {
+              mermaidPreview.classList.add('error')
+              mermaidPreview.textContent = res.error
+            }
+          }
+        }
+
         syncSelectValue(node.attrs.language)
         syncCodeClass(node.attrs.language)
+        syncMermaidView()
 
         select.addEventListener('change', (event) => {
           event.stopPropagation()
@@ -225,9 +296,13 @@ export function createNotionCodeBlock(getT: () => TFn) {
         })
 
         pre.appendChild(code)
-        bar.appendChild(select)
-        bar.appendChild(copyBtn)
+        barLeft.appendChild(select)
+        barRight.appendChild(modeWrap)
+        barRight.appendChild(copyBtn)
+        bar.appendChild(barLeft)
+        bar.appendChild(barRight)
         dom.appendChild(bar)
+        dom.appendChild(mermaidPreview)
         dom.appendChild(pre)
 
         return {
@@ -238,15 +313,16 @@ export function createNotionCodeBlock(getT: () => TFn) {
             latestNode = updatedNode
             syncSelectValue(updatedNode.attrs.language)
             syncCodeClass(updatedNode.attrs.language)
+            syncMermaidView()
             if (updatedNode.attrs.bgColor) dom.dataset.bgColor = String(updatedNode.attrs.bgColor)
             else delete dom.dataset.bgColor
             return true
           },
           stopEvent(event) {
-            return event.target instanceof Node && bar.contains(event.target)
+            return event.target instanceof Node && (bar.contains(event.target) || mermaidPreview.contains(event.target))
           },
           ignoreMutation(mutation) {
-            if (bar.contains(mutation.target)) return true
+            if (bar.contains(mutation.target) || mermaidPreview.contains(mutation.target)) return true
             if (mutation.type === 'attributes' && (mutation.target === dom || mutation.target === pre || mutation.target === code)) {
               return true
             }

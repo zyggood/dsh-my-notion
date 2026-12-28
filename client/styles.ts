@@ -867,6 +867,312 @@ ${STYLE_TOKENS}
   margin: 18px 0;
 }
 
+/* ---- Simple Table (GFM) ------------------------------------------------ */
+
+.mn-editor-wrap .ProseMirror .tableWrapper {
+  overflow-x: auto;
+  margin: 12px 0;
+  padding: 2px 0;
+}
+
+.mn-editor-wrap .ProseMirror table.mn-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+}
+
+.mn-editor-wrap .ProseMirror table.mn-table th,
+.mn-editor-wrap .ProseMirror table.mn-table td {
+  position: relative;
+  min-width: 72px;
+  padding: 7px 10px;
+  border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.1));
+  vertical-align: top;
+  box-sizing: border-box;
+  word-break: break-word;
+}
+
+.mn-editor-wrap .ProseMirror table.mn-table th {
+  font-weight: 600;
+  background: var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.035));
+  color: var(--dsw-alias-label-primary, #1f2329);
+  text-align: left;
+}
+
+.mn-editor-wrap .ProseMirror table.mn-table th[data-align="left"],
+.mn-editor-wrap .ProseMirror table.mn-table td[data-align="left"] {
+  text-align: left;
+}
+
+.mn-editor-wrap .ProseMirror table.mn-table th[data-align="center"],
+.mn-editor-wrap .ProseMirror table.mn-table td[data-align="center"] {
+  text-align: center;
+}
+
+.mn-editor-wrap .ProseMirror table.mn-table th[data-align="right"],
+.mn-editor-wrap .ProseMirror table.mn-table td[data-align="right"] {
+  text-align: right;
+}
+
+.mn-editor-wrap .ProseMirror table.mn-table th > p,
+.mn-editor-wrap .ProseMirror table.mn-table td > p {
+  margin: 0;
+}
+
+.mn-editor-wrap .ProseMirror table.mn-table .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--mn-accent, #4f46e5) 14%, transparent);
+  z-index: 2;
+}
+
+.mn-editor-wrap .ProseMirror table.mn-table .column-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  bottom: -2px;
+  width: 4px;
+  background: color-mix(in srgb, var(--mn-accent, #4f46e5) 65%, transparent);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.mn-editor-wrap .ProseMirror.resize-cursor {
+  cursor: col-resize;
+}
+
+.mn-table-toolbar {
+  position: fixed;
+  z-index: 9050;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--mn-radius-md, 8px);
+  border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.1));
+  background: var(--dsw-alias-bg-elevated, var(--dsw-alias-bg-base, #ffffff));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.06);
+  user-select: none;
+}
+
+.mn-table-toolbar-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #525866);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--mn-radius-sm, 5px);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--mn-dur-1) var(--mn-ease), color var(--mn-dur-1) var(--mn-ease);
+}
+
+.mn-table-toolbar-btn:hover {
+  background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.06));
+  color: var(--dsw-alias-label-primary, #1f2329);
+}
+
+.mn-table-toolbar-btn.danger:hover {
+  background: rgba(220, 38, 38, 0.1);
+  color: #dc2626;
+}
+
+.mn-table-toolbar-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.1));
+}
+
+/* ---- Math (KaTeX MathML) & Mermaid ------------------------------------- */
+
+.mn-editor-wrap .ProseMirror sup {
+  font-size: 0.72em;
+  vertical-align: super;
+  line-height: 0;
+}
+
+.mn-editor-wrap .ProseMirror sub {
+  font-size: 0.72em;
+  vertical-align: sub;
+  line-height: 0;
+}
+
+.mn-math-inline {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  margin: 0 1px;
+  border-radius: 4px;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--mn-accent, #4f46e5) 6%, transparent);
+  transition: background-color var(--mn-dur-1) var(--mn-ease);
+}
+
+.mn-math-inline:hover {
+  background: color-mix(in srgb, var(--mn-accent, #4f46e5) 14%, transparent);
+}
+
+.mn-math-inline.editing {
+  background: var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.05));
+  padding: 0 2px;
+}
+
+.mn-math-inline-input {
+  border: 1px solid var(--mn-accent, #4f46e5);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  background: var(--dsw-alias-bg-base, #ffffff);
+  color: var(--dsw-alias-label-primary, #1f2329);
+  outline: none;
+}
+
+.mn-math-block {
+  margin: 12px 0;
+  padding: 12px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.08));
+  background: var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.025));
+  cursor: pointer;
+  overflow-x: auto;
+  transition: border-color var(--mn-dur-1) var(--mn-ease);
+}
+
+.mn-math-block:hover,
+.mn-math-block.editing {
+  border-color: color-mix(in srgb, var(--mn-accent, #4f46e5) 55%, transparent);
+}
+
+.mn-math-block-preview {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 28px;
+  font-size: 1.08em;
+  color: var(--dsw-alias-label-primary, #1f2329);
+}
+
+.mn-math-placeholder {
+  font-size: 13px;
+  color: var(--dsw-alias-label-tertiary, #8f959e);
+}
+
+.mn-math-block-editor {
+  display: none;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.mn-math-textarea {
+  flex: 1;
+  min-height: 48px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-line-l2, rgba(0, 0, 0, 0.16));
+  background: var(--dsw-alias-bg-base, #ffffff);
+  color: var(--dsw-alias-label-primary, #1f2329);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+}
+
+.mn-math-textarea:focus {
+  border-color: var(--mn-accent, #4f46e5);
+}
+
+.mn-math-done-btn {
+  appearance: none;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--mn-accent, #4f46e5);
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.mn-codeblock-bar-left,
+.mn-codeblock-bar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mn-codeblock-modes {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.05));
+}
+
+.mn-codeblock-mode-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #646a73);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 1.1;
+}
+
+.mn-codeblock-mode-btn:hover {
+  color: var(--dsw-alias-label-primary, #1f2329);
+}
+
+.mn-codeblock-mode-btn.active {
+  background: var(--dsw-alias-bg-base, #ffffff);
+  color: var(--dsw-alias-label-primary, #1f2329);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.mn-mermaid-preview {
+  display: none;
+  justify-content: center;
+  align-items: center;
+  padding: 16px;
+  overflow-x: auto;
+  background: var(--dsw-alias-bg-base, #ffffff);
+  border-bottom: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.06));
+}
+
+.mn-codeblock[data-mermaid-mode="preview"] .mn-mermaid-preview {
+  border-bottom: none;
+}
+
+.mn-mermaid-preview.error {
+  color: #dc2626;
+  font-size: 12.5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.mn-mermaid-svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
 .mn-editor-wrap .ProseMirror ul,
 .mn-editor-wrap .ProseMirror ol {
   padding-left: 22px;

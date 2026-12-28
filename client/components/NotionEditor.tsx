@@ -26,6 +26,7 @@ import TextStyle from '@tiptap/extension-text-style'
 import Underline from '@tiptap/extension-underline'
 import StarterKit from '@tiptap/starter-kit'
 
+import { looksLikeMarkdown, markdownToDoc } from '../../lib/markdown-doc.js'
 import { notionApi } from '../api'
 import {
   BLOCK_BG_COLORS,
@@ -54,10 +55,13 @@ import {
   Columns,
   NotionTaskItem,
   ResizableImage,
+  Subscript,
+  Superscript,
   Toggle,
   createPageLinkExtension,
 } from '../extensions/blocks'
 import { createNotionCodeBlock } from '../extensions/code-block'
+import { InlineMath, MathBlock } from '../extensions/math'
 import {
   DatabaseEmbedPicker,
   DatabaseEmbedProvider,
@@ -68,6 +72,12 @@ import {
   filterSlashCommands,
   type SlashCommandItem,
 } from '../extensions/slash-commands'
+import {
+  NotionTable,
+  NotionTableCell,
+  NotionTableHeader,
+  NotionTableRow,
+} from '../extensions/table'
 import type {
   BacklinkItem,
   BreadcrumbItem,
@@ -286,6 +296,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const [triggerMenu, setTriggerMenu] = useState<TriggerMenuState | null>(null)
   const [triggerIndex, setTriggerIndex] = useState(0)
   const [bubble, setBubble] = useState<BubbleState | null>(null)
+  const [tableToolbar, setTableToolbar] = useState<BubbleState | null>(null)
   const [, setBubbleTick] = useState(0)
   const [bubbleSubmenu, setBubbleSubmenu] = useState<'link' | 'color' | null>(null)
   const [linkInput, setLinkInput] = useState('')
@@ -316,6 +327,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const onOpenDatabasePageRef = useRef(onOpenDatabasePage)
   const onToastRef = useRef(onToast)
   const tRef = useRef(t)
+  const allPagesRef = useRef(allPages)
 
   onNavigateRef.current = onNavigatePage
   onPageSavedRef.current = onPageSaved
@@ -323,6 +335,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   onOpenDatabasePageRef.current = onOpenDatabasePage
   onToastRef.current = onToast
   tRef.current = t
+  allPagesRef.current = allPages
 
   const triggerMenuRef = useRef<TriggerMenuState | null>(null)
   const triggerIndexRef = useRef(0)
@@ -431,6 +444,10 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       HTMLAttributes: { rel: 'noopener noreferrer nofollow', target: '_blank' },
     }),
     Underline,
+    Superscript,
+    Subscript,
+    InlineMath,
+    MathBlock,
     TextStyle,
     Color,
     Highlight.configure({ multicolor: true }),
@@ -439,6 +456,10 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     Toggle,
     Columns,
     Column,
+    NotionTable,
+    NotionTableRow,
+    NotionTableHeader,
+    NotionTableCell,
     BlockBackground,
     createPageLinkExtension((targetId) => onNavigateRef.current(targetId)),
     createDatabaseEmbedExtension({
@@ -554,12 +575,44 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       },
       handlePaste: (view, event) => {
         const files = Array.from(event.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'))
-        if (files.length === 0 || !editor) return false
-        event.preventDefault()
-        for (const file of files) {
-          void uploadAndInsertImage(editor, file)
+        if (files.length > 0 && editor) {
+          event.preventDefault()
+          for (const file of files) {
+            void uploadAndInsertImage(editor, file)
+          }
+          return true
         }
-        return true
+        if (editor && !editor.isActive('codeBlock')) {
+          const html = event.clipboardData?.getData('text/html') || ''
+          const plain = event.clipboardData?.getData('text/plain') || ''
+          const hasRichHtml = /<(table|h[1-6]|ul|ol|pre|blockquote|strong|b|em|i|a|img)[\s>]/i.test(html)
+          if (plain && !hasRichHtml && looksLikeMarkdown(plain)) {
+            const resolvePageLink = (targetTitle: string) => {
+              const key = targetTitle.trim().toLowerCase()
+              const hit = allPagesRef.current.find(
+                p => !p.isTrashed && (p.title || '').trim().toLowerCase() === key,
+              )
+              return hit ? { pageId: hit.id, title: hit.title } : null
+            }
+            const parsed = markdownToDoc(plain, { resolvePageLink })
+            if (Array.isArray(parsed?.content) && parsed.content.length > 0) {
+              event.preventDefault()
+              const singleInline = parsed.content.length === 1
+                && parsed.content[0]?.type === 'paragraph'
+                && Array.isArray(parsed.content[0].content)
+                && editor.state.selection.$from.parent.isTextblock
+                && editor.state.selection.$from.parent.content.size > 0
+              if (singleInline) {
+                editor.chain().focus().insertContent(parsed.content[0].content).run()
+              } else {
+                editor.chain().focus().insertContent(parsed.content).run()
+              }
+              scheduleSave({ contentJson: editor.getJSON() })
+              return true
+            }
+          }
+        }
+        return false
       },
       handleDrop: (view, event) => {
         const files = Array.from(event.dataTransfer?.files ?? []).filter(f => f.type.startsWith('image/'))
@@ -593,10 +646,32 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     },
     onSelectionUpdate: ({ editor: ed }) => {
       const { selection } = ed.state
+      const computeTableToolbar = (): BubbleState | null => {
+        if (!ed.isActive('table')) return null
+        try {
+          const domAt = ed.view.domAtPos(selection.from)
+          const el = domAt.node instanceof HTMLElement ? domAt.node : domAt.node.parentElement
+          const tableEl = el?.closest('.tableWrapper') || el?.closest('table')
+          if (!tableEl) return null
+          const rect = tableEl.getBoundingClientRect()
+          const aboveTop = rect.top - 40
+          const top = aboveTop < 52
+            ? Math.min(window.innerHeight - 44, rect.bottom + 8)
+            : aboveTop
+          return {
+            left: Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 420)),
+            top,
+          }
+        } catch {
+          return null
+        }
+      }
       if (selection.empty || selection instanceof NodeSelection) {
         setBubble(null)
+        setTableToolbar(selection.empty ? computeTableToolbar() : null)
         return
       }
+      setTableToolbar(null)
       try {
         const fromCoords = ed.view.coordsAtPos(selection.from)
         const toCoords = ed.view.coordsAtPos(selection.to)
@@ -615,6 +690,30 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     },
     onTransaction: ({ editor: ed }) => {
       const { selection } = ed.state
+      if (!ed.isActive('table')) {
+        setTableToolbar(null)
+      } else if (selection.empty) {
+        try {
+          const domAt = ed.view.domAtPos(selection.from)
+          const el = domAt.node instanceof HTMLElement ? domAt.node : domAt.node.parentElement
+          const tableEl = el?.closest('.tableWrapper') || el?.closest('table')
+          if (tableEl) {
+            const rect = tableEl.getBoundingClientRect()
+            const aboveTop = rect.top - 40
+            const top = aboveTop < 52
+              ? Math.min(window.innerHeight - 44, rect.bottom + 8)
+              : aboveTop
+            setTableToolbar({
+              left: Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 420)),
+              top,
+            })
+          }
+        } catch {
+          // Keep existing toolbar state.
+        }
+      } else {
+        setTableToolbar(null)
+      }
       if (selection.empty || selection instanceof NodeSelection) {
         setBubble(null)
         return
@@ -653,6 +752,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       setSaveStatus('saved')
       setTriggerMenu(null)
       setBubble(null)
+      setTableToolbar(null)
       setBlockMenuPos(null)
       setHoveredBlock(null)
       if (editor) {
@@ -1738,6 +1838,80 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       )}
 
       {/* Selection Bubble Toolbar */}
+      {tableToolbar && !bubble && editor && typeof document !== 'undefined' && createPortal(
+        <div
+          className="mn-table-toolbar"
+          style={{ left: tableToolbar.left, top: tableToolbar.top }}
+          onMouseDown={e => e.preventDefault()}
+          onClick={e => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="mn-table-toolbar-btn"
+            onClick={() => {
+              editor.chain().focus().addRowAfter().run()
+              scheduleSave({ contentJson: editor.getJSON() })
+            }}
+          >
+            {t('table.addRow')}
+          </button>
+          <button
+            type="button"
+            className="mn-table-toolbar-btn"
+            onClick={() => {
+              editor.chain().focus().addColumnAfter().run()
+              scheduleSave({ contentJson: editor.getJSON() })
+            }}
+          >
+            {t('table.addCol')}
+          </button>
+          <div className="mn-table-toolbar-sep" />
+          <button
+            type="button"
+            className="mn-table-toolbar-btn"
+            onClick={() => {
+              editor.chain().focus().deleteRow().run()
+              scheduleSave({ contentJson: editor.getJSON() })
+            }}
+          >
+            {t('table.deleteRow')}
+          </button>
+          <button
+            type="button"
+            className="mn-table-toolbar-btn"
+            onClick={() => {
+              editor.chain().focus().deleteColumn().run()
+              scheduleSave({ contentJson: editor.getJSON() })
+            }}
+          >
+            {t('table.deleteCol')}
+          </button>
+          <div className="mn-table-toolbar-sep" />
+          <button
+            type="button"
+            className="mn-table-toolbar-btn"
+            onClick={() => {
+              editor.chain().focus().toggleHeaderRow().run()
+              scheduleSave({ contentJson: editor.getJSON() })
+            }}
+          >
+            {t('table.toggleHeader')}
+          </button>
+          <button
+            type="button"
+            className="mn-table-toolbar-btn danger"
+            onClick={() => {
+              editor.chain().focus().deleteTable().run()
+              setTableToolbar(null)
+              scheduleSave({ contentJson: editor.getJSON() })
+            }}
+          >
+            {t('table.deleteTable')}
+          </button>
+        </div>,
+        document.body,
+      )}
+
       {bubble && editor && typeof document !== 'undefined' && createPortal(
         <div
           className="mn-bubble"

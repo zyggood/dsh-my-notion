@@ -2,11 +2,31 @@
  * Custom TipTap Notion blocks implemented with lightweight pure ProseMirror
  * NodeViews (zero React-per-block wrapper overhead for 60fps typing).
  */
-import { Extension, Node, mergeAttributes, wrappingInputRule } from '@tiptap/core'
+import { Extension, Mark, Node, mergeAttributes, wrappingInputRule } from '@tiptap/core'
 import Image from '@tiptap/extension-image'
 import TaskItem from '@tiptap/extension-task-item'
 
 import { CALLOUT_COLORS, CURATED_EMOJIS } from '../constants'
+
+export const Superscript = Mark.create({
+  name: 'superscript',
+  parseHTML() {
+    return [{ tag: 'sup' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['sup', mergeAttributes(HTMLAttributes), 0]
+  },
+})
+
+export const Subscript = Mark.create({
+  name: 'subscript',
+  parseHTML() {
+    return [{ tag: 'sub' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['sub', mergeAttributes(HTMLAttributes), 0]
+  },
+})
 
 /**
  * Adds a `bgColor` global attribute to top-level text/container blocks so the
