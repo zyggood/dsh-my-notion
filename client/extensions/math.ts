@@ -53,7 +53,7 @@ export const InlineMath = Node.create({
         handler: ({ state, range, match }) => {
           const leading = match[1] ?? ''
           const latex = match[2] ?? ''
-          if (!latex.trim()) return null
+          if (!latex.trim() || /^\d+(?:[.,]\d+)?$/.test(latex.trim())) return null
           const from = range.from + leading.length
           const to = range.to
           state.tr.replaceWith(from, to, this.type.create({ latex }))
@@ -168,165 +168,180 @@ export const InlineMath = Node.create({
   },
 })
 
-export const MathBlock = Node.create({
-  name: 'mathBlock',
-  group: 'block',
-  atom: true,
-  selectable: true,
+export function createMathBlockExtension(getT?: () => (key: string) => string) {
+  const tr = (key: string, fallback: string) => {
+    const fn = getT?.()
+    if (!fn) return fallback
+    const val = fn(key)
+    return val && val !== key ? val : fallback
+  }
 
-  addAttributes() {
-    return {
-      latex: {
-        default: '',
-        parseHTML: (el) => el.getAttribute('data-latex') || el.textContent || '',
-        renderHTML: (attrs) => ({ 'data-latex': attrs.latex || '' }),
-      },
-    }
-  },
+  return Node.create({
+    name: 'mathBlock',
+    group: 'block',
+    atom: true,
+    selectable: true,
 
-  parseHTML() {
-    return [{ tag: 'div[data-type="math-block"]' }]
-  },
-
-  renderHTML({ HTMLAttributes }) {
-    return [
-      'div',
-      mergeAttributes(HTMLAttributes, { 'data-type': 'math-block', class: 'mn-math-block' }),
-      `$$${HTMLAttributes['data-latex'] || ''}$$`,
-    ]
-  },
-
-  addNodeView() {
-    return ({ node, editor, getPos }) => {
-      let currentLatex = String(node.attrs.latex || '')
-      let editing = !currentLatex.trim()
-
-      const dom = document.createElement('div')
-      dom.dataset.type = 'math-block'
-      dom.className = 'mn-math-block'
-      dom.contentEditable = 'false'
-
-      const preview = document.createElement('div')
-      preview.className = 'mn-math-block-preview'
-
-      const editorWrap = document.createElement('div')
-      editorWrap.className = 'mn-math-block-editor'
-
-      const textarea = document.createElement('textarea')
-      textarea.className = 'mn-math-textarea'
-      textarea.placeholder = 'Enter LaTeX equation…'
-      textarea.rows = 2
-
-      const doneBtn = document.createElement('button')
-      doneBtn.type = 'button'
-      doneBtn.className = 'mn-math-done-btn'
-      doneBtn.textContent = 'Done'
-
-      const renderPreview = (value: string) => {
-        if (!value.trim()) {
-          preview.innerHTML = '<span class="mn-math-placeholder">∑ Add a LaTeX equation</span>'
-          return
-        }
-        preview.innerHTML = renderKatexMathML(value, true)
+    addAttributes() {
+      return {
+        latex: {
+          default: '',
+          parseHTML: (el) => el.getAttribute('data-latex') || el.textContent || '',
+          renderHTML: (attrs) => ({ 'data-latex': attrs.latex || '' }),
+        },
       }
+    },
 
-      const commitLatex = (next: string) => {
-        currentLatex = next
-        dom.dataset.latex = next
-        const pos = typeof getPos === 'function' ? getPos() : undefined
-        if (typeof pos === 'number') {
-          const curNode = editor.state.doc.nodeAt(pos)
-          if (curNode && curNode.attrs.latex !== next) {
-            editor.view.dispatch(
-              editor.state.tr.setNodeMarkup(pos, undefined, { ...curNode.attrs, latex: next }),
-            )
+    parseHTML() {
+      return [{ tag: 'div[data-type="math-block"]' }]
+    },
+
+    renderHTML({ HTMLAttributes }) {
+      return [
+        'div',
+        mergeAttributes(HTMLAttributes, { 'data-type': 'math-block', class: 'mn-math-block' }),
+        `$$${HTMLAttributes['data-latex'] || ''}$$`,
+      ]
+    },
+
+    addNodeView() {
+      return ({ node, editor, getPos }) => {
+        let currentLatex = String(node.attrs.latex || '')
+        let editing = !currentLatex.trim()
+
+        const dom = document.createElement('div')
+        dom.dataset.type = 'math-block'
+        dom.className = 'mn-math-block'
+        dom.contentEditable = 'false'
+
+        const preview = document.createElement('div')
+        preview.className = 'mn-math-block-preview'
+
+        const editorWrap = document.createElement('div')
+        editorWrap.className = 'mn-math-block-editor'
+
+        const textarea = document.createElement('textarea')
+        textarea.className = 'mn-math-textarea'
+        textarea.placeholder = tr('math.placeholder', 'Enter LaTeX equation…')
+        textarea.rows = 2
+
+        const doneBtn = document.createElement('button')
+        doneBtn.type = 'button'
+        doneBtn.className = 'mn-math-done-btn'
+        doneBtn.textContent = tr('math.done', 'Done')
+
+        const renderPreview = (value: string) => {
+          if (!value.trim()) {
+            const ph = document.createElement('span')
+            ph.className = 'mn-math-placeholder'
+            ph.textContent = `∑ ${tr('math.placeholder', 'Enter LaTeX equation…')}`
+            preview.innerHTML = ''
+            preview.appendChild(ph)
+            return
+          }
+          preview.innerHTML = renderKatexMathML(value, true)
+        }
+
+        const commitLatex = (next: string) => {
+          currentLatex = next
+          dom.dataset.latex = next
+          const pos = typeof getPos === 'function' ? getPos() : undefined
+          if (typeof pos === 'number') {
+            const curNode = editor.state.doc.nodeAt(pos)
+            if (curNode && curNode.attrs.latex !== next) {
+              editor.view.dispatch(
+                editor.state.tr.setNodeMarkup(pos, undefined, { ...curNode.attrs, latex: next }),
+              )
+            }
           }
         }
-      }
 
-      const syncMode = () => {
-        dom.classList.toggle('editing', editing)
-        editorWrap.style.display = editing ? 'flex' : 'none'
-        if (editing) {
-          textarea.value = currentLatex
-          renderPreview(currentLatex)
-          window.requestAnimationFrame(() => textarea.focus())
-        } else {
-          renderPreview(currentLatex)
+        const syncMode = () => {
+          dom.classList.toggle('editing', editing)
+          editorWrap.style.display = editing ? 'flex' : 'none'
+          if (editing) {
+            textarea.value = currentLatex
+            renderPreview(currentLatex)
+            window.requestAnimationFrame(() => textarea.focus())
+          } else {
+            renderPreview(currentLatex)
+          }
         }
-      }
 
-      textarea.addEventListener('input', () => {
-        renderPreview(textarea.value)
-      })
+        textarea.addEventListener('input', () => {
+          renderPreview(textarea.value)
+        })
 
-      textarea.addEventListener('keydown', (e) => {
-        e.stopPropagation()
-        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        textarea.addEventListener('keydown', (e) => {
+          e.stopPropagation()
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault()
+            commitLatex(textarea.value.trim())
+            editing = false
+            syncMode()
+            editor.commands.focus()
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            editing = false
+            syncMode()
+            editor.commands.focus()
+          }
+        })
+
+        textarea.addEventListener('blur', (e) => {
+          if (e.relatedTarget === doneBtn) return
+          commitLatex(textarea.value.trim())
+          editing = false
+          syncMode()
+        })
+
+        doneBtn.addEventListener('mousedown', (e) => {
           e.preventDefault()
+          e.stopPropagation()
+        })
+        doneBtn.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
           commitLatex(textarea.value.trim())
           editing = false
           syncMode()
           editor.commands.focus()
-        } else if (e.key === 'Escape') {
+        })
+
+        preview.addEventListener('click', (e) => {
           e.preventDefault()
-          editing = false
-          syncMode()
-          editor.commands.focus()
-        }
-      })
+          e.stopPropagation()
+          if (!editing) {
+            editing = true
+            syncMode()
+          }
+        })
 
-      textarea.addEventListener('blur', (e) => {
-        if (e.relatedTarget === doneBtn) return
-        commitLatex(textarea.value.trim())
-        editing = false
+        editorWrap.appendChild(textarea)
+        editorWrap.appendChild(doneBtn)
+        dom.appendChild(editorWrap)
+        dom.appendChild(preview)
         syncMode()
-      })
 
-      doneBtn.addEventListener('mousedown', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      })
-      doneBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        commitLatex(textarea.value.trim())
-        editing = false
-        syncMode()
-        editor.commands.focus()
-      })
-
-      preview.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        if (!editing) {
-          editing = true
-          syncMode()
+        return {
+          dom,
+          update(updatedNode) {
+            if (updatedNode.type.name !== 'mathBlock') return false
+            currentLatex = String(updatedNode.attrs.latex || '')
+            dom.dataset.latex = currentLatex
+            if (!editing) renderPreview(currentLatex)
+            return true
+          },
+          stopEvent(event) {
+            return event.target instanceof globalThis.Node && dom.contains(event.target)
+          },
+          ignoreMutation() {
+            return true
+          },
         }
-      })
-
-      editorWrap.appendChild(textarea)
-      editorWrap.appendChild(doneBtn)
-      dom.appendChild(editorWrap)
-      dom.appendChild(preview)
-      syncMode()
-
-      return {
-        dom,
-        update(updatedNode) {
-          if (updatedNode.type.name !== 'mathBlock') return false
-          currentLatex = String(updatedNode.attrs.latex || '')
-          dom.dataset.latex = currentLatex
-          if (!editing) renderPreview(currentLatex)
-          return true
-        },
-        stopEvent(event) {
-          return event.target instanceof globalThis.Node && dom.contains(event.target)
-        },
-        ignoreMutation() {
-          return true
-        },
       }
-    }
-  },
-})
+    },
+  })
+}
+
+export const MathBlock = createMathBlockExtension()

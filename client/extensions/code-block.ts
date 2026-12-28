@@ -222,6 +222,14 @@ export function createNotionCodeBlock(getT: () => TFn) {
         const mermaidPreview = document.createElement('div')
         mermaidPreview.className = 'mn-mermaid-preview'
         mermaidPreview.contentEditable = 'false'
+        mermaidPreview.addEventListener('dblclick', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          if (mermaidMode === 'preview') {
+            mermaidMode = 'split'
+            syncMermaidView()
+          }
+        })
 
         const syncMermaidView = () => {
           const isMermaid = normalizeLanguage(latestNode.attrs.language) === 'mermaid'

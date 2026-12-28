@@ -156,8 +156,10 @@ export function createTableOfContentsExtension(getT: () => (key: string) => stri
           }
         }
 
-        const onUpdate = () => refresh()
-        editor.on('update', onUpdate)
+        const onTx = ({ transaction }: { transaction: { docChanged: boolean } }) => {
+          if (transaction.docChanged) refresh()
+        }
+        editor.on('transaction', onTx)
         refresh()
 
         return {
@@ -169,7 +171,7 @@ export function createTableOfContentsExtension(getT: () => (key: string) => stri
             return true
           },
           destroy() {
-            editor.off('update', onUpdate)
+            editor.off('transaction', onTx)
           },
         }
       }
@@ -630,10 +632,12 @@ export const ResizableImage = Image.extend({
           linkBadge.title = href
           linkBadge.style.display = 'inline-flex'
           img.style.cursor = 'pointer'
+          wrap.dataset.linked = 'true'
         } else {
           linkBadge.removeAttribute('href')
           linkBadge.style.display = 'none'
           img.style.cursor = ''
+          delete wrap.dataset.linked
         }
       }
       syncHref(node.attrs.href)

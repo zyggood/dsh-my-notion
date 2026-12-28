@@ -66,7 +66,7 @@ import {
   createTableOfContentsExtension,
 } from '../extensions/blocks'
 import { createNotionCodeBlock } from '../extensions/code-block'
-import { InlineMath, MathBlock } from '../extensions/math'
+import { InlineMath, createMathBlockExtension } from '../extensions/math'
 import {
   DatabaseEmbedPicker,
   DatabaseEmbedProvider,
@@ -218,6 +218,10 @@ function detectTrigger(editor: Editor): Omit<TriggerMenuState, 'left' | 'top'> |
   return null
 }
 
+function isCellSelection(sel: unknown): boolean {
+  return Boolean(sel && typeof sel === 'object' && '$anchorCell' in sel)
+}
+
 function getTopLevelBlockAtY(editor: Editor, container: HTMLElement, clientY: number): HoveredBlock | null {
   const dom = editor.view.dom as HTMLElement
   const containerRect = container.getBoundingClientRect()
@@ -302,6 +306,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const [triggerIndex, setTriggerIndex] = useState(0)
   const [bubble, setBubble] = useState<BubbleState | null>(null)
   const [tableToolbar, setTableToolbar] = useState<BubbleState | null>(null)
+  const [tableSubmenu, setTableSubmenu] = useState<'color' | 'more' | null>(null)
   const [, setBubbleTick] = useState(0)
   const [bubbleSubmenu, setBubbleSubmenu] = useState<'link' | 'color' | null>(null)
   const [linkInput, setLinkInput] = useState('')
@@ -456,7 +461,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     DefinitionTerm,
     DefinitionDescription,
     InlineMath,
-    MathBlock,
+    createMathBlockExtension(() => tRef.current),
     createTableOfContentsExtension(() => tRef.current),
     TextStyle,
     Color,
@@ -656,6 +661,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     },
     onSelectionUpdate: ({ editor: ed }) => {
       const { selection } = ed.state
+      const cellSel = isCellSelection(selection)
       const computeTableToolbar = (): BubbleState | null => {
         if (!ed.isActive('table')) return null
         try {
@@ -669,16 +675,16 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
             ? Math.min(window.innerHeight - 44, rect.bottom + 8)
             : aboveTop
           return {
-            left: Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 420)),
+            left: Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 360)),
             top,
           }
         } catch {
           return null
         }
       }
-      if (selection.empty || selection instanceof NodeSelection) {
+      if (selection.empty || selection instanceof NodeSelection || cellSel) {
         setBubble(null)
-        setTableToolbar(selection.empty ? computeTableToolbar() : null)
+        setTableToolbar((selection.empty || cellSel) ? computeTableToolbar() : null)
         return
       }
       setTableToolbar(null)
@@ -700,9 +706,11 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     },
     onTransaction: ({ editor: ed }) => {
       const { selection } = ed.state
-      if (!ed.isActive('table')) {
+      const cellSel = isCellSelection(selection)
+      const inTable = ed.isActive('table')
+      if (!inTable) {
         setTableToolbar(null)
-      } else if (selection.empty) {
+      } else if (selection.empty || cellSel) {
         try {
           const domAt = ed.view.domAtPos(selection.from)
           const el = domAt.node instanceof HTMLElement ? domAt.node : domAt.node.parentElement
@@ -714,17 +722,18 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
               ? Math.min(window.innerHeight - 44, rect.bottom + 8)
               : aboveTop
             setTableToolbar({
-              left: Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 420)),
+              left: Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 360)),
               top,
             })
           }
         } catch {
           // Keep existing toolbar state.
         }
+        setBubbleTick(n => (n + 1) & 0x3fffffff)
       } else {
         setTableToolbar(null)
       }
-      if (selection.empty || selection instanceof NodeSelection) {
+      if (selection.empty || selection instanceof NodeSelection || cellSel) {
         setBubble(null)
         return
       }
@@ -763,6 +772,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       setTriggerMenu(null)
       setBubble(null)
       setTableToolbar(null)
+      setTableSubmenu(null)
       setBlockMenuPos(null)
       setHoveredBlock(null)
       if (editor) {
@@ -819,6 +829,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       setActionsMenuOpen(false)
       setBlockMenuPos(null)
       setBubbleSubmenu(null)
+      setTableSubmenu(null)
       setLinkError(null)
     }
     window.addEventListener('click', close)
@@ -830,6 +841,76 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       }
     }
   }, [])
+
+  // Keep floating table toolbar anchored when scrolling or resizing.
+  const hasTableToolbar = Boolean(tableToolbar)
+  useEffect(() => {
+    if (!hasTableToolbar) {
+      setTableSubmenu(null)
+      return
+    }
+    if (!editor) return
+    const updatePos = () => {
+      if (!editor.isActive('table')) {
+        setTableToolbar(null)
+        return
+      }
+      try {
+        const domAt = editor.view.domAtPos(editor.state.selection.from)
+        const el = domAt.node instanceof HTMLElement ? domAt.node : domAt.node.parentElement
+        const tableEl = el?.closest('.tableWrapper') || el?.closest('table')
+        if (!tableEl) return
+        const rect = tableEl.getBoundingClientRect()
+        const aboveTop = rect.top - 40
+        const top = aboveTop < 52
+          ? Math.min(window.innerHeight - 44, rect.bottom + 8)
+          : aboveTop
+        setTableToolbar({
+          left: Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 360)),
+          top,
+        })
+      } catch {
+        // Ignore transient DOM states.
+      }
+    }
+    window.addEventListener('scroll', updatePos, true)
+    window.addEventListener('resize', updatePos)
+    return () => {
+      window.removeEventListener('scroll', updatePos, true)
+      window.removeEventListener('resize', updatePos)
+    }
+  }, [hasTableToolbar, editor])
+
+  const equalizeActiveTableColumns = useCallback((ed: Editor) => {
+    const { $from } = ed.state.selection
+    let tablePos = -1
+    let tableNode = null
+    for (let d = $from.depth; d > 0; d -= 1) {
+      const node = $from.node(d)
+      if (node.type.name === 'table') {
+        tableNode = node
+        tablePos = $from.before(d)
+        break
+      }
+    }
+    if (!tableNode || tablePos < 0) return
+    const tr = ed.state.tr
+    let changed = false
+    tableNode.descendants((child, relPos) => {
+      if (child.type.name === 'tableHeader' || child.type.name === 'tableCell') {
+        if (child.attrs.colwidth) {
+          tr.setNodeMarkup(tablePos + 1 + relPos, undefined, { ...child.attrs, colwidth: null })
+          changed = true
+        }
+        return false
+      }
+      return true
+    })
+    if (changed) {
+      ed.view.dispatch(tr)
+      scheduleSave({ contentJson: ed.getJSON() })
+    }
+  }, [scheduleSave])
 
   // Reset bubble submenu whenever selection clears.
   useEffect(() => {
@@ -1847,125 +1928,273 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         document.body,
       )}
 
-      {/* Selection Bubble Toolbar */}
+      {/* Table Floating Toolbar (compact two-level Notion/Feishu-style) */}
       {tableToolbar && !bubble && editor && typeof document !== 'undefined' && createPortal(
-        <div
-          className="mn-table-toolbar"
-          style={{ left: tableToolbar.left, top: tableToolbar.top }}
-          onMouseDown={e => e.preventDefault()}
-          onClick={e => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            className="mn-table-toolbar-btn"
-            onClick={() => {
-              editor.chain().focus().addRowAfter().run()
-              scheduleSave({ contentJson: editor.getJSON() })
-            }}
-          >
-            {t('table.addRow')}
-          </button>
-          <button
-            type="button"
-            className="mn-table-toolbar-btn"
-            onClick={() => {
-              editor.chain().focus().addColumnAfter().run()
-              scheduleSave({ contentJson: editor.getJSON() })
-            }}
-          >
-            {t('table.addCol')}
-          </button>
-          <div className="mn-table-toolbar-sep" />
-          <button
-            type="button"
-            className="mn-table-toolbar-btn"
-            onClick={() => {
-              editor.chain().focus().deleteRow().run()
-              scheduleSave({ contentJson: editor.getJSON() })
-            }}
-          >
-            {t('table.deleteRow')}
-          </button>
-          <button
-            type="button"
-            className="mn-table-toolbar-btn"
-            onClick={() => {
-              editor.chain().focus().deleteColumn().run()
-              scheduleSave({ contentJson: editor.getJSON() })
-            }}
-          >
-            {t('table.deleteCol')}
-          </button>
-          <div className="mn-table-toolbar-sep" />
-          {([
-            ['left', '◧', 'table.alignLeft'],
-            ['center', '◫', 'table.alignCenter'],
-            ['right', '◨', 'table.alignRight'],
-          ] as const).map(([align, icon, labelKey]) => {
-            const active = (editor.getAttributes('tableHeader').align || editor.getAttributes('tableCell').align) === align
-            return (
+        (() => {
+          const currentBg = String(
+            editor.getAttributes('tableHeader').bgColor || editor.getAttributes('tableCell').bgColor || '',
+          )
+          const swatchMap: Record<string, string> = {
+            '': 'transparent',
+            gray: 'rgba(148, 163, 184, 0.28)',
+            blue: 'rgba(59, 130, 246, 0.26)',
+            green: 'rgba(16, 185, 129, 0.26)',
+            amber: 'rgba(245, 158, 11, 0.28)',
+            red: 'rgba(239, 68, 68, 0.25)',
+          }
+          const canMerge = editor.can().mergeCells()
+          const canSplit = editor.can().splitCell()
+
+          return (
+            <div
+              className="mn-table-toolbar"
+              style={{ left: tableToolbar.left, top: tableToolbar.top }}
+              onMouseDown={e => e.preventDefault()}
+              onClick={e => e.stopPropagation()}
+            >
               <button
-                key={align}
                 type="button"
-                className={`mn-table-toolbar-btn${active ? ' active' : ''}`}
-                title={t(labelKey)}
+                className="mn-table-toolbar-btn"
+                title={t('table.addRowAfter')}
                 onClick={() => {
-                  editor.chain().focus().setCellAttribute('align', align).run()
+                  editor.chain().focus().addRowAfter().run()
                   scheduleSave({ contentJson: editor.getJSON() })
                 }}
               >
-                {icon}
+                {t('table.addRow')}
               </button>
-            )
-          })}
-          <div className="mn-table-toolbar-sep" />
-          <div className="mn-table-swatches" title={t('table.cellBg')}>
-            {[
-              ['', 'transparent'],
-              ['gray', 'rgba(148, 163, 184, 0.28)'],
-              ['blue', 'rgba(59, 130, 246, 0.26)'],
-              ['green', 'rgba(16, 185, 129, 0.26)'],
-              ['amber', 'rgba(245, 158, 11, 0.28)'],
-              ['red', 'rgba(239, 68, 68, 0.25)'],
-            ].map(([id, swatchColor]) => (
               <button
-                key={id || 'none'}
                 type="button"
-                className="mn-table-swatch"
-                style={{ background: swatchColor }}
-                title={id || t('block.bgNone')}
+                className="mn-table-toolbar-btn"
+                title={t('table.addColAfter')}
                 onClick={() => {
-                  editor.chain().focus().setCellAttribute('bgColor', id || null).run()
+                  editor.chain().focus().addColumnAfter().run()
                   scheduleSave({ contentJson: editor.getJSON() })
                 }}
               >
-                {id ? '' : '∅'}
+                {t('table.addCol')}
               </button>
-            ))}
-          </div>
-          <div className="mn-table-toolbar-sep" />
-          <button
-            type="button"
-            className="mn-table-toolbar-btn"
-            onClick={() => {
-              editor.chain().focus().toggleHeaderRow().run()
-              scheduleSave({ contentJson: editor.getJSON() })
-            }}
-          >
-            {t('table.toggleHeader')}
-          </button>
-          <button
-            type="button"
-            className="mn-table-toolbar-btn danger"
-            onClick={() => {
-              editor.chain().focus().deleteTable().run()
-              setTableToolbar(null)
-              scheduleSave({ contentJson: editor.getJSON() })
-            }}
-          >
-            {t('table.deleteTable')}
-          </button>
-        </div>,
+              <div className="mn-table-toolbar-sep" />
+              {([
+                ['left', '◧', 'table.alignLeft'],
+                ['center', '◫', 'table.alignCenter'],
+                ['right', '◨', 'table.alignRight'],
+              ] as const).map(([align, icon, labelKey]) => {
+                const active = (editor.getAttributes('tableHeader').align || editor.getAttributes('tableCell').align) === align
+                return (
+                  <button
+                    key={align}
+                    type="button"
+                    className={`mn-table-toolbar-btn${active ? ' active' : ''}`}
+                    title={t(labelKey)}
+                    onClick={() => {
+                      editor.chain().focus().setCellAttribute('align', align).run()
+                      scheduleSave({ contentJson: editor.getJSON() })
+                    }}
+                  >
+                    {icon}
+                  </button>
+                )
+              })}
+              {(canMerge || canSplit) && <div className="mn-table-toolbar-sep" />}
+              {canMerge && (
+                <button
+                  type="button"
+                  className="mn-table-toolbar-btn"
+                  title={t('table.mergeCells')}
+                  onClick={() => {
+                    editor.chain().focus().mergeCells().run()
+                    scheduleSave({ contentJson: editor.getJSON() })
+                  }}
+                >
+                  ⊞
+                </button>
+              )}
+              {canSplit && (
+                <button
+                  type="button"
+                  className="mn-table-toolbar-btn"
+                  title={t('table.splitCell')}
+                  onClick={() => {
+                    editor.chain().focus().splitCell().run()
+                    scheduleSave({ contentJson: editor.getJSON() })
+                  }}
+                >
+                  ⊟
+                </button>
+              )}
+              <div className="mn-table-toolbar-sep" />
+              <button
+                type="button"
+                className={`mn-table-toolbar-btn mn-table-color-trigger${tableSubmenu === 'color' ? ' active' : ''}`}
+                title={t('table.cellBg')}
+                onClick={() => setTableSubmenu(prev => (prev === 'color' ? null : 'color'))}
+              >
+                <span className="mn-table-color-dot" style={{ background: swatchMap[currentBg] ?? 'transparent' }} />
+                <span className="mn-bubble-caret" aria-hidden="true">▾</span>
+              </button>
+              <button
+                type="button"
+                className={`mn-table-toolbar-btn${tableSubmenu === 'more' ? ' active' : ''}`}
+                title={t('table.more')}
+                aria-label={t('table.more')}
+                onClick={() => setTableSubmenu(prev => (prev === 'more' ? null : 'more'))}
+              >
+                ⋯
+              </button>
+
+              {tableSubmenu === 'color' && (
+                <div className="mn-table-subpop" onClick={e => e.stopPropagation()}>
+                  <div className="mn-table-swatches">
+                    {Object.entries(swatchMap).map(([id, swatchColor]) => (
+                      <button
+                        key={id || 'none'}
+                        type="button"
+                        className={`mn-table-swatch${currentBg === id ? ' active' : ''}`}
+                        style={{ background: swatchColor }}
+                        title={id || t('block.bgNone')}
+                        onClick={() => {
+                          editor.chain().focus().setCellAttribute('bgColor', id || null).run()
+                          scheduleSave({ contentJson: editor.getJSON() })
+                        }}
+                      >
+                        {id ? '' : '∅'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {tableSubmenu === 'more' && (
+                <div className="mn-table-subpop more" onClick={e => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      setTableSubmenu(null)
+                      editor.chain().focus().addRowBefore().run()
+                      scheduleSave({ contentJson: editor.getJSON() })
+                    }}
+                  >
+                    <span className="mn-menu-icon">↑</span>
+                    <span>{t('table.addRowBefore')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      setTableSubmenu(null)
+                      editor.chain().focus().addRowAfter().run()
+                      scheduleSave({ contentJson: editor.getJSON() })
+                    }}
+                  >
+                    <span className="mn-menu-icon">↓</span>
+                    <span>{t('table.addRowAfter')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      setTableSubmenu(null)
+                      editor.chain().focus().addColumnBefore().run()
+                      scheduleSave({ contentJson: editor.getJSON() })
+                    }}
+                  >
+                    <span className="mn-menu-icon">←</span>
+                    <span>{t('table.addColBefore')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      setTableSubmenu(null)
+                      editor.chain().focus().addColumnAfter().run()
+                      scheduleSave({ contentJson: editor.getJSON() })
+                    }}
+                  >
+                    <span className="mn-menu-icon">→</span>
+                    <span>{t('table.addColAfter')}</span>
+                  </button>
+                  <div className="mn-menu-sep" />
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      setTableSubmenu(null)
+                      editor.chain().focus().deleteRow().run()
+                      scheduleSave({ contentJson: editor.getJSON() })
+                    }}
+                  >
+                    <span className="mn-menu-icon">−</span>
+                    <span>{t('table.deleteRow')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      setTableSubmenu(null)
+                      editor.chain().focus().deleteColumn().run()
+                      scheduleSave({ contentJson: editor.getJSON() })
+                    }}
+                  >
+                    <span className="mn-menu-icon">−</span>
+                    <span>{t('table.deleteCol')}</span>
+                  </button>
+                  <div className="mn-menu-sep" />
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      setTableSubmenu(null)
+                      editor.chain().focus().toggleHeaderRow().run()
+                      scheduleSave({ contentJson: editor.getJSON() })
+                    }}
+                  >
+                    <span className="mn-menu-icon">▤</span>
+                    <span>{t('table.toggleHeader')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      setTableSubmenu(null)
+                      editor.chain().focus().toggleHeaderColumn().run()
+                      scheduleSave({ contentJson: editor.getJSON() })
+                    }}
+                  >
+                    <span className="mn-menu-icon">▥</span>
+                    <span>{t('table.toggleHeaderCol')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      setTableSubmenu(null)
+                      equalizeActiveTableColumns(editor)
+                    }}
+                  >
+                    <span className="mn-menu-icon">⇆</span>
+                    <span>{t('table.equalizeCols')}</span>
+                  </button>
+                  <div className="mn-menu-sep" />
+                  <button
+                    type="button"
+                    className="mn-menu-item danger"
+                    onClick={() => {
+                      setTableSubmenu(null)
+                      editor.chain().focus().deleteTable().run()
+                      setTableToolbar(null)
+                      scheduleSave({ contentJson: editor.getJSON() })
+                    }}
+                  >
+                    <span className="mn-menu-icon">🗑️</span>
+                    <span>{t('table.deleteTable')}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )
+        })(),
         document.body,
       )}
 
