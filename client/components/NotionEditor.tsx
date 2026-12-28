@@ -53,12 +53,17 @@ import {
   Callout,
   Column,
   Columns,
+  DefinitionDescription,
+  DefinitionList,
+  DefinitionTerm,
+  Kbd,
   NotionTaskItem,
   ResizableImage,
   Subscript,
   Superscript,
   Toggle,
   createPageLinkExtension,
+  createTableOfContentsExtension,
 } from '../extensions/blocks'
 import { createNotionCodeBlock } from '../extensions/code-block'
 import { InlineMath, MathBlock } from '../extensions/math'
@@ -446,8 +451,13 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     Underline,
     Superscript,
     Subscript,
+    Kbd,
+    DefinitionList,
+    DefinitionTerm,
+    DefinitionDescription,
     InlineMath,
     MathBlock,
+    createTableOfContentsExtension(() => tRef.current),
     TextStyle,
     Color,
     Highlight.configure({ multicolor: true }),
@@ -1886,6 +1896,53 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
           >
             {t('table.deleteCol')}
           </button>
+          <div className="mn-table-toolbar-sep" />
+          {([
+            ['left', '◧', 'table.alignLeft'],
+            ['center', '◫', 'table.alignCenter'],
+            ['right', '◨', 'table.alignRight'],
+          ] as const).map(([align, icon, labelKey]) => {
+            const active = (editor.getAttributes('tableHeader').align || editor.getAttributes('tableCell').align) === align
+            return (
+              <button
+                key={align}
+                type="button"
+                className={`mn-table-toolbar-btn${active ? ' active' : ''}`}
+                title={t(labelKey)}
+                onClick={() => {
+                  editor.chain().focus().setCellAttribute('align', align).run()
+                  scheduleSave({ contentJson: editor.getJSON() })
+                }}
+              >
+                {icon}
+              </button>
+            )
+          })}
+          <div className="mn-table-toolbar-sep" />
+          <div className="mn-table-swatches" title={t('table.cellBg')}>
+            {[
+              ['', 'transparent'],
+              ['gray', 'rgba(148, 163, 184, 0.28)'],
+              ['blue', 'rgba(59, 130, 246, 0.26)'],
+              ['green', 'rgba(16, 185, 129, 0.26)'],
+              ['amber', 'rgba(245, 158, 11, 0.28)'],
+              ['red', 'rgba(239, 68, 68, 0.25)'],
+            ].map(([id, swatchColor]) => (
+              <button
+                key={id || 'none'}
+                type="button"
+                className="mn-table-swatch"
+                style={{ background: swatchColor }}
+                title={id || t('block.bgNone')}
+                onClick={() => {
+                  editor.chain().focus().setCellAttribute('bgColor', id || null).run()
+                  scheduleSave({ contentJson: editor.getJSON() })
+                }}
+              >
+                {id ? '' : '∅'}
+              </button>
+            ))}
+          </div>
           <div className="mn-table-toolbar-sep" />
           <button
             type="button"

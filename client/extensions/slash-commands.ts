@@ -181,6 +181,18 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     },
   },
   {
+    id: 'toc',
+    icon: '☰',
+    labelKey: 'block.toc',
+    desc: 'Auto-updating outline of headings',
+    keywords: ['toc', 'contents', 'outline', 'headings', '目录', '大纲'],
+    run: ({ editor, range }) => {
+      editor.chain().focus().deleteRange(range).insertContent({
+        type: 'tableOfContents',
+      }).run()
+    },
+  },
+  {
     id: 'divider',
     icon: '—',
     labelKey: 'block.divider',

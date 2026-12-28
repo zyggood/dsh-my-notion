@@ -16,7 +16,7 @@ function normalizeAlign(raw: unknown): TableAlign | null {
   return null
 }
 
-const alignAttribute = {
+const cellAttributes = {
   align: {
     default: null as TableAlign | null,
     parseHTML: (element: HTMLElement) => (
@@ -29,6 +29,14 @@ const alignAttribute = {
         'data-align': align,
         style: `text-align: ${align}`,
       }
+    },
+  },
+  bgColor: {
+    default: null as string | null,
+    parseHTML: (element: HTMLElement) => element.getAttribute('data-cell-bg') || null,
+    renderHTML: (attributes: Record<string, unknown>) => {
+      if (!attributes.bgColor) return {}
+      return { 'data-cell-bg': String(attributes.bgColor) }
     },
   },
 }
@@ -46,7 +54,7 @@ export const NotionTableHeader = TableHeader.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
-      ...alignAttribute,
+      ...cellAttributes,
     }
   },
 })
@@ -55,7 +63,7 @@ export const NotionTableCell = TableCell.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
-      ...alignAttribute,
+      ...cellAttributes,
     }
   },
 })

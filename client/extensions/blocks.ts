@@ -28,6 +28,155 @@ export const Subscript = Mark.create({
   },
 })
 
+export const Kbd = Mark.create({
+  name: 'kbd',
+  parseHTML() {
+    return [{ tag: 'kbd' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['kbd', mergeAttributes(HTMLAttributes, { class: 'mn-kbd' }), 0]
+  },
+})
+
+export const DefinitionList = Node.create({
+  name: 'definitionList',
+  group: 'block',
+  content: '(definitionTerm definitionDescription+)+',
+  defining: true,
+  parseHTML() {
+    return [{ tag: 'dl' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['dl', mergeAttributes(HTMLAttributes, { class: 'mn-dl' }), 0]
+  },
+})
+
+export const DefinitionTerm = Node.create({
+  name: 'definitionTerm',
+  content: 'inline*',
+  defining: true,
+  parseHTML() {
+    return [{ tag: 'dt' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['dt', mergeAttributes(HTMLAttributes, { class: 'mn-dt' }), 0]
+  },
+})
+
+export const DefinitionDescription = Node.create({
+  name: 'definitionDescription',
+  content: 'block+',
+  defining: true,
+  parseHTML() {
+    return [{ tag: 'dd' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ['dd', mergeAttributes(HTMLAttributes, { class: 'mn-dd' }), 0]
+  },
+})
+
+export function createTableOfContentsExtension(getT: () => (key: string) => string) {
+  return Node.create({
+    name: 'tableOfContents',
+    group: 'block',
+    atom: true,
+    selectable: true,
+
+    parseHTML() {
+      return [{ tag: 'div[data-type="toc"]' }]
+    },
+
+    renderHTML({ HTMLAttributes }) {
+      return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'toc', class: 'mn-toc' }), '[TOC]']
+    },
+
+    addNodeView() {
+      return ({ editor }) => {
+        const dom = document.createElement('div')
+        dom.dataset.type = 'toc'
+        dom.className = 'mn-toc'
+        dom.contentEditable = 'false'
+
+        const header = document.createElement('div')
+        header.className = 'mn-toc-title'
+
+        const list = document.createElement('div')
+        list.className = 'mn-toc-list'
+
+        dom.appendChild(header)
+        dom.appendChild(list)
+
+        const refresh = () => {
+          const t = getT()
+          header.textContent = t('toc.title')
+          list.innerHTML = ''
+          const headings: Array<{ level: number; text: string; pos: number }> = []
+          editor.state.doc.descendants((node, pos) => {
+            if (node.type.name === 'heading') {
+              const text = node.textContent.trim()
+              if (text) {
+                headings.push({
+                  level: Math.min(3, Math.max(1, Number(node.attrs.level) || 1)),
+                  text,
+                  pos,
+                })
+              }
+            }
+          })
+          if (headings.length === 0) {
+            const empty = document.createElement('div')
+            empty.className = 'mn-toc-empty'
+            empty.textContent = t('toc.empty')
+            list.appendChild(empty)
+            return
+          }
+          for (const h of headings) {
+            const btn = document.createElement('button')
+            btn.type = 'button'
+            btn.className = `mn-toc-item level-${h.level}`
+            btn.textContent = h.text
+            btn.addEventListener('mousedown', (e) => {
+              e.preventDefault()
+              e.stopPropagation()
+            })
+            btn.addEventListener('click', (e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              try {
+                const targetDom = editor.view.nodeDOM(h.pos)
+                if (targetDom instanceof HTMLElement) {
+                  targetDom.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                }
+                editor.chain().focus(h.pos + 1).run()
+              } catch {
+                // Ignore stale pos.
+              }
+            })
+            list.appendChild(btn)
+          }
+        }
+
+        const onUpdate = () => refresh()
+        editor.on('update', onUpdate)
+        refresh()
+
+        return {
+          dom,
+          stopEvent(event) {
+            return event.target instanceof globalThis.Node && dom.contains(event.target)
+          },
+          ignoreMutation() {
+            return true
+          },
+          destroy() {
+            editor.off('update', onUpdate)
+          },
+        }
+      }
+    },
+  })
+}
+
 /**
  * Adds a `bgColor` global attribute to top-level text/container blocks so the
  * 6-dot block menu can tint any block.
@@ -440,6 +589,11 @@ export const ResizableImage = Image.extend({
         parseHTML: el => el.getAttribute('data-width') || '100%',
         renderHTML: attrs => ({ 'data-width': attrs.width || '100%' }),
       },
+      href: {
+        default: null,
+        parseHTML: el => el.getAttribute('data-href') || null,
+        renderHTML: attrs => (attrs.href ? { 'data-href': attrs.href } : {}),
+      },
     }
   },
 
@@ -463,6 +617,33 @@ export const ResizableImage = Image.extend({
       img.src = String(node.attrs.src || '')
       img.alt = String(node.attrs.alt || '')
       img.loading = 'lazy'
+
+      const linkBadge = document.createElement('a')
+      linkBadge.className = 'mn-image-link-badge'
+      linkBadge.target = '_blank'
+      linkBadge.rel = 'noopener noreferrer'
+      linkBadge.textContent = '↗'
+      const syncHref = (rawHref: unknown) => {
+        const href = typeof rawHref === 'string' ? rawHref.trim() : ''
+        if (href && /^https?:\/\//i.test(href)) {
+          linkBadge.href = href
+          linkBadge.title = href
+          linkBadge.style.display = 'inline-flex'
+          img.style.cursor = 'pointer'
+        } else {
+          linkBadge.removeAttribute('href')
+          linkBadge.style.display = 'none'
+          img.style.cursor = ''
+        }
+      }
+      syncHref(node.attrs.href)
+      img.addEventListener('click', (e) => {
+        const href = linkBadge.getAttribute('href')
+        if (href && (e.ctrlKey || e.metaKey || linkBadge.style.display === 'inline-flex')) {
+          e.stopPropagation()
+          window.open(href, '_blank', 'noopener,noreferrer')
+        }
+      })
 
       const controls = document.createElement('div')
       controls.className = 'mn-image-controls'
@@ -492,6 +673,7 @@ export const ResizableImage = Image.extend({
       })
 
       frame.appendChild(img)
+      frame.appendChild(linkBadge)
       frame.appendChild(controls)
       wrap.appendChild(frame)
 
@@ -501,6 +683,7 @@ export const ResizableImage = Image.extend({
           if (updatedNode.type.name !== 'image') return false
           img.src = String(updatedNode.attrs.src || '')
           img.alt = String(updatedNode.attrs.alt || '')
+          syncHref(updatedNode.attrs.href)
           const w = String(updatedNode.attrs.width || '100%')
           frame.style.width = w
           for (const { b, value } of buttons) {

@@ -1173,6 +1173,152 @@ ${STYLE_TOKENS}
   display: block;
 }
 
+/* ---- Advanced Markdown (kbd, dl, toc, linked image, cell bg) ----------- */
+
+.mn-editor-wrap .ProseMirror kbd.mn-kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82em;
+  line-height: 1.4;
+  color: var(--dsw-alias-label-primary, #1f2329);
+  background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.05));
+  border: 1px solid var(--dsw-alias-line-l2, rgba(0, 0, 0, 0.18));
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  vertical-align: baseline;
+}
+
+.mn-editor-wrap .ProseMirror dl.mn-dl {
+  margin: 10px 0;
+  padding: 0;
+}
+
+.mn-editor-wrap .ProseMirror dt.mn-dt {
+  font-weight: 650;
+  margin-top: 10px;
+  color: var(--dsw-alias-label-primary, #1f2329);
+}
+
+.mn-editor-wrap .ProseMirror dt.mn-dt:first-child {
+  margin-top: 0;
+}
+
+.mn-editor-wrap .ProseMirror dd.mn-dd {
+  margin: 2px 0 6px 20px;
+  padding-left: 10px;
+  border-left: 2px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.12));
+  color: var(--dsw-alias-label-secondary, #525866);
+}
+
+.mn-editor-wrap .ProseMirror dd.mn-dd > p {
+  margin: 2px 0;
+}
+
+.mn-toc {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.08));
+  background: var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.025));
+}
+
+.mn-toc-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dsw-alias-label-tertiary, #8f959e);
+  margin-bottom: 6px;
+}
+
+.mn-toc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mn-toc-item {
+  appearance: none;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--dsw-alias-label-secondary, #525866);
+  cursor: pointer;
+  transition: background-color var(--mn-dur-1) var(--mn-ease), color var(--mn-dur-1) var(--mn-ease);
+}
+
+.mn-toc-item:hover {
+  background: var(--dsw-alias-bg-layer-2, rgba(0, 0, 0, 0.05));
+  color: var(--mn-accent, #4f46e5);
+}
+
+.mn-toc-item.level-1 { font-weight: 600; padding-left: 6px; }
+.mn-toc-item.level-2 { padding-left: 20px; }
+.mn-toc-item.level-3 { padding-left: 34px; font-size: 12.5px; color: var(--dsw-alias-label-tertiary, #8f959e); }
+
+.mn-toc-empty {
+  font-size: 12.5px;
+  color: var(--dsw-alias-label-tertiary, #8f959e);
+}
+
+.mn-image-link-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  font-size: 12px;
+  text-decoration: none;
+  backdrop-filter: blur(4px);
+}
+
+.mn-editor-wrap .ProseMirror table.mn-table [data-cell-bg="gray"] { background: rgba(148, 163, 184, 0.22); }
+.mn-editor-wrap .ProseMirror table.mn-table [data-cell-bg="blue"] { background: rgba(59, 130, 246, 0.16); }
+.mn-editor-wrap .ProseMirror table.mn-table [data-cell-bg="green"] { background: rgba(16, 185, 129, 0.16); }
+.mn-editor-wrap .ProseMirror table.mn-table [data-cell-bg="amber"] { background: rgba(245, 158, 11, 0.18); }
+.mn-editor-wrap .ProseMirror table.mn-table [data-cell-bg="red"] { background: rgba(239, 68, 68, 0.16); }
+
+.mn-table-toolbar-btn.active {
+  background: color-mix(in srgb, var(--mn-accent, #4f46e5) 14%, transparent);
+  color: var(--mn-accent, #4f46e5);
+}
+
+.mn-table-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 2px;
+}
+
+.mn-table-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid var(--dsw-alias-line-l2, rgba(0, 0, 0, 0.18));
+  cursor: pointer;
+  padding: 0;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--dsw-alias-label-tertiary, #8f959e);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mn-table-swatch:hover {
+  transform: scale(1.1);
+}
+
 .mn-editor-wrap .ProseMirror ul,
 .mn-editor-wrap .ProseMirror ol {
   padding-left: 22px;
