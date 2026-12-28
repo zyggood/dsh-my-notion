@@ -8,7 +8,7 @@ export const LOCALE_NS = 'dsh-my-notion'
 export const EDITOR_LOCALE_NS = 'dsh-my-notion.editor'
 export const PANEL_ORDER = 85
 
-export const CHUNK_VERSION = '0.2.1'
+export const CHUNK_VERSION = '0.3.0'
 export const EDITOR_CHUNK_URL = '/api/dsh-my-notion/chunk/editor.js'
 export const BOOTSTRAP_URL = '/api/dsh-my-notion/bootstrap'
 

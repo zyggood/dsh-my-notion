@@ -1,6 +1,6 @@
 {
   "name": "dsh-my-notion",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Local-first Notion-style knowledge workspace & multi-view database plugin for DeepSeek Harness with Formula/Rollup/Calendar, Markdown/ZIP/CSV portability, backups, and native AI integration.",
   "license": "MIT",
   "author": "dsh-plugins-workspace",
