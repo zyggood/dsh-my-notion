@@ -9,7 +9,7 @@ import {
   makePageReferenceInsert as buildPageRef,
   parseMentionRef,
   sanitizeMentionLabel,
-} from '../lib/mention-utils.js'
+} from '../shared/mention-utils.js'
 import { notionApi } from './api'
 import { dbApi } from './db-api'
 import type { DatabaseListItem, DatabaseRow, DatabaseSchema } from './db-types'

@@ -229,6 +229,7 @@ function resolveMetaField(targetPropertyId, properties) {
  * @returns {Record<string, unknown>}
  */
 function emptyRowResult(rollups) {
+  /** @type {Record<string, unknown>} */
   const out = {}
   for (const rollup of rollups) out[String(rollup.id)] = null
   return out
@@ -293,7 +294,7 @@ function computeRollup(func, entries) {
             entryNumeric = true
           }
         }
-        if (!entryNumeric && Number.isFinite(entry.sortNumber)) {
+        if (!entryNumeric && typeof entry.sortNumber === 'number' && Number.isFinite(entry.sortNumber)) {
           sum += entry.sortNumber
           found = true
         }
@@ -302,7 +303,7 @@ function computeRollup(func, entries) {
     }
 
     case 'average': {
-      const numbers = []
+      const numbers = /** @type {number[]} */ ([])
       for (const entry of entries) {
         const entryValues = isEmptyValue(entry.value)
           ? []
@@ -315,7 +316,7 @@ function computeRollup(func, entries) {
             entryNumeric = true
           }
         }
-        if (!entryNumeric && Number.isFinite(entry.sortNumber)) numbers.push(entry.sortNumber)
+        if (!entryNumeric && typeof entry.sortNumber === 'number' && Number.isFinite(entry.sortNumber)) numbers.push(entry.sortNumber)
       }
       if (numbers.length === 0) return null
       return numbers.reduce((sum, value) => sum + value, 0) / numbers.length
@@ -323,7 +324,7 @@ function computeRollup(func, entries) {
 
     case 'min':
     case 'max': {
-      const numbers = []
+      const numbers = /** @type {number[]} */ ([])
       for (const entry of entries) {
         const entryValues = isEmptyValue(entry.value)
           ? []
@@ -336,7 +337,7 @@ function computeRollup(func, entries) {
             entryNumeric = true
           }
         }
-        if (!entryNumeric && Number.isFinite(entry.sortNumber)) numbers.push(entry.sortNumber)
+        if (!entryNumeric && typeof entry.sortNumber === 'number' && Number.isFinite(entry.sortNumber)) numbers.push(entry.sortNumber)
       }
 
       if (numbers.length > 0) {
@@ -420,18 +421,18 @@ export function computeRollupValues(db, databaseSchema, pageIds) {
   const invalidRollupIds = new Set()
   const relationIds = new Set()
   const targetPropertyIds = new Set()
-  const sourcePropById = new Map(properties.filter(p => p && typeof p.id === 'string').map(p => [p.id, p]))
+  const sourcePropById = new Map(properties.filter(p => p && typeof p.id === 'string').map(p => [String(p.id), p]))
 
   // Resolve related target database schemas so meta fields with custom IDs map accurately.
   const targetDbIds = new Set()
   for (const rollup of rollups) {
-    if (!VALID_ROLLUP_SET.has(rollup.rollupFunction) ||
+    if (!VALID_ROLLUP_SET.has(String(rollup.rollupFunction)) ||
         typeof rollup.relationPropertyId !== 'string' ||
         !rollup.relationPropertyId) {
       invalidRollupIds.add(String(rollup.id))
       continue
     }
-    const relProp = sourcePropById.get(rollup.relationPropertyId)
+    const relProp = sourcePropById.get(String(rollup.relationPropertyId))
     if (relProp && typeof relProp.relationDatabaseId === 'string' && relProp.relationDatabaseId.trim()) {
       targetDbIds.add(relProp.relationDatabaseId.trim())
     }
@@ -469,7 +470,7 @@ export function computeRollupValues(db, databaseSchema, pageIds) {
     const id = String(rollup.id)
     if (invalidRollupIds.has(id)) continue
     relationIds.add(rollup.relationPropertyId)
-    const relProp = sourcePropById.get(rollup.relationPropertyId)
+    const relProp = sourcePropById.get(String(rollup.relationPropertyId))
     const targetDbId = relProp && typeof relProp.relationDatabaseId === 'string'
       ? relProp.relationDatabaseId.trim()
       : ''

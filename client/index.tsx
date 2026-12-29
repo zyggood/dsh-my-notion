@@ -5,8 +5,8 @@
  * context menu contribution. The full Notion workspace & TipTap editor load
  * lazily inside `lib/editor-chunk.js`.
  */
-import { extractPageIdFromRef, matchMyNotionRef } from '../lib/mention-utils.js'
-import { createSidebarModeStore } from '../lib/sidebar-mode.js'
+import { extractPageIdFromRef, matchMyNotionRef } from '../shared/mention-utils.js'
+import { createSidebarModeStore } from '../shared/sidebar-mode.js'
 import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 
 import {

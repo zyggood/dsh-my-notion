@@ -25,7 +25,7 @@ import TextStyle from '@tiptap/extension-text-style'
 import Underline from '@tiptap/extension-underline'
 import StarterKit from '@tiptap/starter-kit'
 
-import { looksLikeMarkdown, markdownToDoc } from '../../lib/markdown-doc.js'
+import { looksLikeMarkdown, markdownToDoc } from '../../shared/markdown-doc.js'
 import { notionApi } from '../api'
 import {
   normalizeLinkUrl,

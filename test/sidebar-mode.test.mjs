@@ -6,7 +6,7 @@ import {
   createSidebarModeStore,
   normalizeSidebarMode,
   readSidebarMode,
-} from '../lib/sidebar-mode.js'
+} from '../shared/sidebar-mode.js'
 
 function createMemoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial))

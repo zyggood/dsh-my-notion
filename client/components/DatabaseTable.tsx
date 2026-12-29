@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { computeColumnAggregation, VALID_AGGREGATIONS } from '../../lib/db-aggregations.js'
+import { computeColumnAggregation, VALID_AGGREGATIONS } from '../../shared/db-aggregations.js'
 import type {
   ColumnAggregation,
   DatabaseRow,

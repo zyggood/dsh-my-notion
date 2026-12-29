@@ -23,6 +23,7 @@
   },
   "files": [
     "lib",
+    "shared",
     "client",
     "assets",
     "cordis.patch.yml",
@@ -49,7 +50,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.shared.json",
     "test": "node --test test/*.test.mjs"
   },
   "dsh": {

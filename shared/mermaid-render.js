@@ -1020,17 +1020,18 @@ export function renderMermaidSvg(source) {
 
   const first = lines[0].trim()
   const flow = /^(?:flowchart|graph)\s+(TD|TB|BT|LR|RL)\b/i.exec(first)
-  if (flow) return renderFlowchart(lines.slice(1), flow[1].toUpperCase())
-  if (/^(?:flowchart|graph)\b/i.test(first)) return renderFlowchart(lines.slice(1), 'TD')
-  if (/^sequenceDiagram\b/i.test(first)) return renderSequenceDiagram(lines.slice(1))
-  if (/^stateDiagram(?:-v2)?\b/i.test(first)) return renderStateDiagram(lines.slice(1))
-  if (/^classDiagram\b/i.test(first)) return renderClassDiagram(lines.slice(1))
-  if (/^erDiagram\b/i.test(first)) return renderErDiagram(lines.slice(1))
-  if (/^gantt\b/i.test(first)) return renderGantt(lines.slice(1))
-  if (/^mindmap\b/i.test(first)) return renderMindmap(lines.slice(1))
+  const asRes = (r) => /** @type {{ ok: true, svg: string } | { ok: false, error: string }} */ (r)
+  if (flow) return asRes(renderFlowchart(lines.slice(1), flow[1].toUpperCase()))
+  if (/^(?:flowchart|graph)\b/i.test(first)) return asRes(renderFlowchart(lines.slice(1), 'TD'))
+  if (/^sequenceDiagram\b/i.test(first)) return asRes(renderSequenceDiagram(lines.slice(1)))
+  if (/^stateDiagram(?:-v2)?\b/i.test(first)) return asRes(renderStateDiagram(lines.slice(1)))
+  if (/^classDiagram\b/i.test(first)) return asRes(renderClassDiagram(lines.slice(1)))
+  if (/^erDiagram\b/i.test(first)) return asRes(renderErDiagram(lines.slice(1)))
+  if (/^gantt\b/i.test(first)) return asRes(renderGantt(lines.slice(1)))
+  if (/^mindmap\b/i.test(first)) return asRes(renderMindmap(lines.slice(1)))
   if (/^pie\b/i.test(first)) {
     const rest = first.slice(3).trim()
-    return renderPieChart(rest ? [rest, ...lines.slice(1)] : lines.slice(1))
+    return asRes(renderPieChart(rest ? [rest, ...lines.slice(1)] : lines.slice(1)))
   }
 
   return { ok: false, error: `Unsupported diagram type: ${first.split(/\s+/)[0]}` }

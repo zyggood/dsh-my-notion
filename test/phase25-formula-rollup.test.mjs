@@ -5,9 +5,9 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it } from 'node:test'
 
-import { computeColumnAggregation, VALID_AGGREGATIONS } from '../lib/db-aggregations.js'
+import { computeColumnAggregation, VALID_AGGREGATIONS } from '../shared/db-aggregations.js'
 import { evaluateFormula, parseFormula, validateFormula } from '../lib/formula.js'
-import { computeRollupValues, VALID_ROLLUP_FUNCTIONS } from '../lib/rollup.js'
+import { computeRollupValues, VALID_ROLLUP_FUNCTIONS } from '../shared/rollup.js'
 import { createNotionService } from '../lib/service.js'
 import { createNotionStore } from '../lib/store.js'
 
@@ -416,7 +416,7 @@ function countQueries(db) {
   return { wrapper, stats }
 }
 
-describe('lib/rollup.js — all functions and batched querying', () => {
+describe('shared/rollup.js — all functions and batched querying', () => {
   it('exposes exactly the supported rollup functions', () => {
     assert.deepEqual(VALID_ROLLUP_FUNCTIONS, [
       'count_all',
@@ -645,7 +645,7 @@ const AGG_ROWS = [
   },
 ]
 
-describe('lib/db-aggregations.js — footer aggregation values', () => {
+describe('shared/db-aggregations.js — footer aggregation values', () => {
   it('exposes exactly the supported aggregation names', () => {
     assert.deepEqual(VALID_AGGREGATIONS, [
       'none',

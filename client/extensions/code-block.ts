@@ -6,7 +6,7 @@
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { common, createLowlight } from 'lowlight'
 
-import { renderMermaidSvg } from '../../lib/mermaid-render.js'
+import { renderMermaidSvg } from '../../shared/mermaid-render.js'
 import type { TFn } from '../types'
 
 const lowlight = createLowlight(common)

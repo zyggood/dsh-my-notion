@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor } from '@tiptap/core'
 
-import { markdownToDoc } from '../../lib/markdown-doc.js'
+import { markdownToDoc } from '../../shared/markdown-doc.js'
 import {
   decodeModelKey,
   encodeModelKey,

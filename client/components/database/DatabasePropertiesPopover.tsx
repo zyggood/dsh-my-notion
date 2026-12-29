@@ -2,7 +2,7 @@
  * Properties visibility, schema editor (number/relation/formula/rollup/ai_autofill/options),
  * and view options popover for `DatabaseToolbar`.
  */
-import { VALID_ROLLUP_FUNCTIONS } from '../../../lib/rollup.js'
+import { VALID_ROLLUP_FUNCTIONS } from '../../../shared/rollup.js'
 import { decodeModelKey, encodeModelKey, type AiStatusResult } from '../../api'
 import type {
   AiAutofillConfig,

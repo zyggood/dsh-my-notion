@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import { computeColumnAggregation } from '../lib/db-aggregations.js'
+import { computeColumnAggregation } from '../shared/db-aggregations.js'
 import { apply as hostApply } from '../lib/index.js'
 import { validateBackupIntegrity } from '../lib/backup.js'
-import { extractPageIdFromRef, makeDatabaseReferenceInsert, makePageReferenceInsert, matchMyNotionRef, parseMentionRef } from '../lib/mention-utils.js'
+import { extractPageIdFromRef, makeDatabaseReferenceInsert, makePageReferenceInsert, matchMyNotionRef, parseMentionRef } from '../shared/mention-utils.js'
 import { ROUTES } from '../lib/routes.js'
 import { createZipBuffer } from '../lib/zip.js'
 

@@ -24,10 +24,16 @@ describe('DSH plugin manifest, metadata, and bundle safety', () => {
       '@deepseek-ai/dsh-client-connection',
       '@deepseek-ai/dsh-client-locale',
     ])
-    for (const needed of ['lib', 'client', 'assets', 'cordis.patch.yml', 'locale/*.json', 'docs', 'icon.svg', 'README.md', 'README.zh-CN.md', 'LICENSE']) {
+    for (const needed of ['lib', 'shared', 'client', 'assets', 'cordis.patch.yml', 'locale/*.json', 'docs', 'icon.svg', 'README.md', 'README.zh-CN.md', 'LICENSE']) {
       assert.ok(pkg.files.includes(needed), `files array missing ${needed}`)
     }
     assert.ok(existsSync(path.join(ROOT, 'assets', 'icon-180.png')), 'assets/icon-180.png missing')
+    for (const sharedFile of ['markdown-doc.js', 'mermaid-render.js', 'rollup.js', 'db-aggregations.js', 'mention-utils.js', 'sidebar-mode.js']) {
+      const fullPath = path.join(ROOT, 'shared', sharedFile)
+      assert.ok(existsSync(fullPath), `shared/${sharedFile} missing`)
+      const src = readFileSync(fullPath, 'utf8')
+      assert.ok(!/from\s+['"]node:/.test(src), `shared/${sharedFile} must not import node:* modules`)
+    }
   })
 
   it('has valid cordis.patch.yml, icon.svg (< 256 KiB), locales with 100% key parity, docs, and READMEs', () => {

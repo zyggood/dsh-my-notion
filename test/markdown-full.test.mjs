@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { docToMarkdown, extractPageLinks, extractPlainText } from '../lib/content.js'
 import { importMarkdownFolder } from '../lib/import-markdown.js'
-import { looksLikeMarkdown, markdownToDoc } from '../lib/markdown-doc.js'
-import { renderMermaidSvg } from '../lib/mermaid-render.js'
+import { looksLikeMarkdown, markdownToDoc } from '../shared/markdown-doc.js'
+import { renderMermaidSvg } from '../shared/mermaid-render.js'
 import { createNotionStore } from '../lib/store.js'
 
 let tmpRoot
@@ -231,7 +231,7 @@ describe('LaTeX Math, Wiki-links & looksLikeMarkdown', () => {
   })
 })
 
-describe('Built-in Mermaid SVG renderer (lib/mermaid-render.js)', () => {
+describe('Built-in Mermaid SVG renderer (shared/mermaid-render.js)', () => {
   it('renders flowchart TD and LR with escaped XML labels', () => {
     const res = renderMermaidSvg('flowchart LR\n  A[Start <1>] -->|ok| B{Check & Go}\n  B --> C((Done))')
     assert.equal(res.ok, true)

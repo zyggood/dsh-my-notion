@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { docToMarkdown } from '../lib/content.js'
-import { looksLikeMarkdown, markdownToDoc } from '../lib/markdown-doc.js'
-import { renderMermaidSvg } from '../lib/mermaid-render.js'
+import { looksLikeMarkdown, markdownToDoc } from '../shared/markdown-doc.js'
+import { renderMermaidSvg } from '../shared/mermaid-render.js'
 
 describe('Advanced Markdown features (8 items)', () => {
   it('1. parses loose lists with multi-paragraph and fenced code block inside list items', () => {

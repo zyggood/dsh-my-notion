@@ -178,8 +178,9 @@ function resolveLabel(value, options) {
   if (Array.isArray(value)) return value.map(item => resolveLabel(item, options))
   if (value === null || value === undefined) return value
   if (typeof value === 'object') {
-    if (typeof value.label === 'string') return value.label
-    if (typeof value.id === 'string') return resolveLabel(value.id, options)
+    const obj = /** @type {Record<string, unknown>} */ (value)
+    if (typeof obj.label === 'string') return obj.label
+    if (typeof obj.id === 'string') return resolveLabel(obj.id, options)
     return value
   }
   if (!Array.isArray(options) || options.length === 0) return value

@@ -9,7 +9,7 @@ import {
   matchMyNotionRef,
   parseMentionRef,
   sanitizeMentionLabel,
-} from '../lib/mention-utils.js'
+} from '../shared/mention-utils.js'
 
 describe('@My Notion mention helpers', () => {
   it('sanitizes brackets, parens, and newlines from labels with Untitled fallback', () => {

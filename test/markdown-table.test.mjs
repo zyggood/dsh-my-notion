@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { docToMarkdown, extractPlainText } from '../lib/content.js'
 import { exportToFolder } from '../lib/export-mirror.js'
 import { importMarkdownBuffer, importMarkdownFolder } from '../lib/import-markdown.js'
-import { hasMarkdownTable, markdownToDoc } from '../lib/markdown-doc.js'
+import { hasMarkdownTable, markdownToDoc } from '../shared/markdown-doc.js'
 import { createNotionStore } from '../lib/store.js'
 
 let tmpRoot
@@ -27,7 +27,7 @@ afterEach(() => {
   }
 })
 
-describe('GFM Markdown table parsing (lib/markdown-doc.js)', () => {
+describe('GFM Markdown table parsing (shared/markdown-doc.js)', () => {
   it('parses basic GFM table with alignments, inline marks, code pipes, and escaped pipes', () => {
     const md = [
       '| Name | Align Center | Score |',
