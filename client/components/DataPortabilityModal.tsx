@@ -57,22 +57,64 @@ function writeSavedDir(tab: PortabilityTab, dir: string): void {
   }
 }
 
+interface PortabilityExportOpts {
+  scope: ExportScope
+  pageId?: string | null
+  spaceId?: string | null
+  targetDir: string
+  includeAssets: boolean
+  format: 'folder' | 'zip'
+}
+
+interface PortabilityImportOpts {
+  spaceId: string
+  sourcePath: string
+}
+
+interface PortabilityBackupOpts {
+  targetDir: string
+}
+
+interface PortabilityResultValue {
+  pagesExported?: number
+  databasesExported?: number
+  assetsCopied?: number
+  filesWritten?: number
+  format?: string
+  bundleBytes?: number
+  outputPath?: string
+  targetDir?: string
+  importedPages?: number
+  importedDatabases?: number
+  assetsImported?: number
+  skipped?: number
+  backupDir?: string
+  manifest?: {
+    pageCount?: number
+    assetCount?: number
+  }
+}
+
+type PortabilityResponse =
+  | { ok: true; value?: PortabilityResultValue }
+  | { ok: false; error?: unknown }
+
 interface DataPortabilityModalProps {
   spaces: SpaceItem[]
   activeSpaceId: string | null
   activePageId: string | null
   t: TFn
   onClose: () => void
-  onExport: (opts: any) => Promise<any>
-  onImportMarkdown: (opts: any) => Promise<any>
+  onExport: (opts: PortabilityExportOpts) => Promise<PortabilityResponse>
+  onImportMarkdown: (opts: PortabilityImportOpts) => Promise<PortabilityResponse>
   onImportUpload: (opts: {
     spaceId: string
     parentId?: string | null
     filename: string
     kind: 'zip' | 'file' | 'folder'
     bytes: Uint8Array
-  }) => Promise<any>
-  onCreateBackup: (opts: any) => Promise<any>
+  }) => Promise<PortabilityResponse>
+  onCreateBackup: (opts: PortabilityBackupOpts) => Promise<PortabilityResponse>
 }
 
 interface ResultView {
@@ -186,7 +228,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     || (tab === 'import' ? !importSpaceId || (!droppedItem && !currentDir.trim()) : !currentDir.trim())
     || (tab === 'export' ? !scopeReady : false)
 
-  const describeSuccess = (activeTab: PortabilityTab, value: any): ResultView => {
+  const describeSuccess = (activeTab: PortabilityTab, value?: PortabilityResultValue): ResultView => {
     const lines: string[] = []
     const summary = activeTab === 'export'
       ? text('port.exportSuccess', 'Export complete')
@@ -226,7 +268,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     setBusy(true)
     setResult(null)
     try {
-      let response: any
+      let response: PortabilityResponse
       if (tab === 'export') {
         response = await onExport({
           scope,

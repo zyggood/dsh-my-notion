@@ -13,7 +13,6 @@
  * - Collapsible Backlinks footer
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { EditorContent, useEditor } from '@tiptap/react'
 import type { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
@@ -29,11 +28,6 @@ import StarterKit from '@tiptap/starter-kit'
 import { looksLikeMarkdown, markdownToDoc } from '../../lib/markdown-doc.js'
 import { notionApi } from '../api'
 import {
-  BLOCK_BG_COLORS,
-  COVER_PRESETS,
-  CURATED_EMOJIS,
-  HIGHLIGHT_COLORS,
-  TEXT_COLORS,
   normalizeLinkUrl,
   resolveCoverStyle,
 } from '../constants'
@@ -90,9 +84,27 @@ import type {
   PageMeta,
   TFn,
 } from '../types'
-import { BreadcrumbTrail } from './BreadcrumbTrail'
 import { AiInlinePanel } from './AiInlinePanel'
-import { PROPERTY_TYPE_META, PropertyCell, generateId } from './PropertyCell'
+import { generateId } from './PropertyCell'
+import {
+  SAVE_DEBOUNCE_MS,
+  detectTrigger,
+  getTopLevelBlockAtY,
+  isCellSelection,
+  readRecentColors,
+  writeRecentColors,
+  type BubbleState,
+  type HoveredBlock,
+  type RecentColorEntry,
+  type SaveStatus,
+  type TriggerMenuState,
+} from './editor/editor-helpers'
+import { EditorBlockMenu } from './editor/EditorBlockMenu'
+import { EditorBubbleToolbar } from './editor/EditorBubbleToolbar'
+import { EditorCover, EditorPageHeader, EditorRowPropsTable } from './editor/EditorPageHeader'
+import { EditorTableToolbar } from './editor/EditorTableToolbar'
+import { EditorTopbar } from './editor/EditorTopbar'
+import { EditorTriggerMenu } from './editor/EditorTriggerMenu'
 
 interface NotionEditorProps {
   t: TFn
@@ -115,155 +127,6 @@ interface NotionEditorProps {
   onRowPropsUpdated?: (pageId: string, props: Record<string, unknown>) => void
   onAskDshAi?: () => void
   onToast: (message: string) => void
-}
-
-type SaveStatus = 'saved' | 'dirty' | 'saving' | 'error'
-
-interface TriggerMenuState {
-  kind: 'slash' | 'pageLink'
-  query: string
-  range: { from: number; to: number }
-  left: number
-  top: number
-}
-
-interface HoveredBlock {
-  pos: number
-  nodeSize: number
-  top: number
-  left: number
-  el: HTMLElement
-}
-
-interface BubbleState {
-  left: number
-  top: number
-}
-
-interface RecentColorEntry {
-  kind: 'text' | 'bg'
-  value: string
-}
-
-const RECENT_COLORS_KEY = 'dsh-my-notion.recent-colors'
-let recentColorsMemory: RecentColorEntry[] = []
-
-function readRecentColors(): RecentColorEntry[] {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const raw = localStorage.getItem(RECENT_COLORS_KEY)
-      if (raw) {
-        const parsed = JSON.parse(raw)
-        if (Array.isArray(parsed)) {
-          return parsed
-            .filter((e): e is RecentColorEntry => (
-              Boolean(e) && (e.kind === 'text' || e.kind === 'bg') && typeof e.value === 'string' && e.value.length > 0
-            ))
-            .slice(0, 6)
-        }
-      }
-    }
-  } catch {
-    // Ignore storage unavailability.
-  }
-  return recentColorsMemory
-}
-
-function writeRecentColors(entries: RecentColorEntry[]): void {
-  const capped = entries.slice(0, 6)
-  recentColorsMemory = capped
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(RECENT_COLORS_KEY, JSON.stringify(capped))
-    }
-  } catch {
-    // Ignore storage unavailability.
-  }
-}
-
-const SAVE_DEBOUNCE_MS = 400
-
-function detectTrigger(editor: Editor): Omit<TriggerMenuState, 'left' | 'top'> | null {
-  const { selection } = editor.state
-  if (!selection.empty) return null
-  const { $from } = selection
-  if (!$from.parent.isTextblock) return null
-  const parentStart = $from.start()
-  const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\uFFFC')
-
-  // Check `[[` page link trigger first.
-  const linkMatch = /\[\[([^\[\]\n]{0,40})$/.exec(textBefore)
-  if (linkMatch) {
-    const startOffset = textBefore.length - linkMatch[0].length
-    return {
-      kind: 'pageLink',
-      query: linkMatch[1],
-      range: { from: parentStart + startOffset, to: selection.from },
-    }
-  }
-
-  // Check `/` slash command trigger (start of line or preceded by whitespace).
-  const slashMatch = /(?:^|\s)\/([^\s\/]{0,30})$/.exec(textBefore)
-  if (slashMatch) {
-    const raw = slashMatch[0]
-    const slashOffset = raw.startsWith('/') ? 0 : 1
-    const startOffset = textBefore.length - raw.length + slashOffset
-    return {
-      kind: 'slash',
-      query: slashMatch[1],
-      range: { from: parentStart + startOffset, to: selection.from },
-    }
-  }
-
-  return null
-}
-
-function isCellSelection(sel: unknown): boolean {
-  return Boolean(sel && typeof sel === 'object' && '$anchorCell' in sel)
-}
-
-function getTopLevelBlockAtY(editor: Editor, container: HTMLElement, clientY: number): HoveredBlock | null {
-  const dom = editor.view.dom as HTMLElement
-  const containerRect = container.getBoundingClientRect()
-  const children = Array.from(dom.children) as HTMLElement[]
-  const count = Math.min(editor.state.doc.childCount, children.length)
-  if (count === 0) return null
-
-  const entries: { pos: number; nodeSize: number; el: HTMLElement; rect: DOMRect }[] = []
-  let pos = 0
-  for (let i = 0; i < count; i++) {
-    const childNode = editor.state.doc.child(i)
-    const el = children[i]
-    if (!el) break
-    entries.push({ pos, nodeSize: childNode.nodeSize, el, rect: el.getBoundingClientRect() })
-    pos += childNode.nodeSize
-  }
-  if (entries.length === 0) return null
-
-  // Eliminate vertical dead zones using midpoints between consecutive blocks.
-  let chosen = entries[0]
-  if (clientY < entries[0].rect.top - 28 || clientY > entries[entries.length - 1].rect.bottom + 28) {
-    return null
-  }
-  for (let i = 0; i < entries.length; i++) {
-    const cur = entries[i]
-    const prevMid = i === 0 ? -Infinity : (entries[i - 1].rect.bottom + cur.rect.top) / 2
-    const nextMid = i === entries.length - 1 ? Infinity : (cur.rect.bottom + entries[i + 1].rect.top) / 2
-    if (clientY >= prevMid && clientY <= nextMid) {
-      chosen = cur
-      break
-    }
-  }
-
-  const blockLeft = Math.max(2, Math.round(chosen.rect.left - containerRect.left - 30))
-  const firstLineOffset = Math.min(4, Math.max(0, (Math.min(chosen.rect.height, 34) - 24) / 2))
-  return {
-    pos: chosen.pos,
-    nodeSize: chosen.nodeSize,
-    top: Math.round(chosen.rect.top - containerRect.top + firstLineOffset),
-    left: blockLeft,
-    el: chosen.el,
-  }
 }
 
 export function NotionEditor(props: NotionEditorProps): JSX.Element {
@@ -1297,399 +1160,119 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     <div className={`mn-main${hideTopbar ? ' mn-embedded-peek' : ''}`}>
       {/* Top Bar */}
       {!hideTopbar && (
-      <header className="mn-topbar">
-        <div className="mn-topbar-left">
-          {topbarLeading}
-          {!topbarLeading && sidebarCollapsed && (
-            <button
-              type="button"
-              className="mn-icon-btn"
-              title={t('sidebar.expand')}
-              onClick={onExpandSidebar}
-            >
-              »
-            </button>
-          )}
-          <BreadcrumbTrail
-            t={t}
-            breadcrumbs={breadcrumbs}
-            allPages={allPages}
-            currentPageId={page.id}
-            currentTitle={title || t('page.untitled')}
-            onNavigatePage={onNavigatePage}
-            onCreateSibling={onCreateChildPage}
-            leadingPrefix={bundle.databaseId ? (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
-                <button
-                  type="button"
-                  className="mn-crumb-btn"
-                  onClick={() => {
-                    if (parentDb?.pageId) handleOpenDbPageBridge(parentDb.pageId)
-                  }}
-                >
-                  <span>{parentDb?.icon || '📊'}</span>
-                  <span className="mn-crumb-label">{parentDb?.title || bundle.databaseTitle || t('db.untitled')}</span>
-                </button>
-                <span className="mn-crumb-sep">/</span>
-              </span>
-            ) : null}
-          />
-        </div>
-
-        <div className="mn-topbar-right">
-          <span className={`mn-save-status${saveStatus === 'error' ? ' error' : ''}`}>
-            {saveLabel}
-          </span>
-          {topbarExtra}
-          {onAskDshAi && (
-            <button
-              type="button"
-              className="mn-topbar-ai-btn mn-no-drag"
-              title={t('ai.askDshTooltip')}
-              aria-label={t('ai.askDsh')}
-              onClick={onAskDshAi}
-            >
-              <span aria-hidden="true">✦</span>
-              <span>{t('ai.askDsh')}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className={`mn-icon-btn${isFavorite ? ' fav-active' : ''}`}
-            title={isFavorite ? t('page.unfavorite') : t('page.favorite')}
-            aria-label={isFavorite ? t('page.unfavorite') : t('page.favorite')}
-            onClick={() => {
-              const next = !isFavorite
-              setIsFavorite(next)
-              scheduleSave({ isFavorite: next }, true)
-            }}
-          >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill={isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" aria-hidden="true">
-              <path d="M8 2.1l1.78 3.6 3.98.58-2.88 2.8.68 3.96L8 11.17l-3.56 1.87.68-3.96-2.88-2.8 3.98-.58L8 2.1z" />
-            </svg>
-          </button>
-          <div style={{ position: 'relative' }} onClick={e => e.stopPropagation()}>
-            <button
-              type="button"
-              className="mn-icon-btn"
-              title={t('sidebar.more')}
-              aria-label={t('sidebar.more')}
-              onClick={() => setActionsMenuOpen(v => !v)}
-            >
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <circle cx="3.5" cy="8" r="1.25" />
-                <circle cx="8" cy="8" r="1.25" />
-                <circle cx="12.5" cy="8" r="1.25" />
-              </svg>
-            </button>
-            {actionsMenuOpen && (
-              <div className="mn-popover abs" style={{ right: 0, top: 34 }}>
-                <button
-                  type="button"
-                  className="mn-menu-item"
-                  onClick={() => {
-                    const next = !isFullWidth
-                    setIsFullWidth(next)
-                    scheduleSave({ isFullWidth: next }, true)
-                    setActionsMenuOpen(false)
-                  }}
-                >
-                  <span className="mn-menu-icon">↔</span>
-                  <span style={{ flex: 1 }}>{t('page.fullWidth')}</span>
-                  {isFullWidth && <span style={{ fontWeight: 700, color: 'var(--dsw-alias-state-business-primary, #4f46e5)' }}>✓</span>}
-                </button>
-                <div className="mn-menu-sep" />
-                {onAskDshAi && (
-                  <button
-                    type="button"
-                    className="mn-menu-item"
-                    onClick={() => {
-                      setActionsMenuOpen(false)
-                      onAskDshAi()
-                    }}
-                  >
-                    <span className="mn-menu-icon">✦</span>
-                    <span>{t('ai.askDsh')}</span>
-                  </button>
-                )}
-                <button type="button" className="mn-menu-item" onClick={() => void handleCopyMarkdown()}>
-                  <span className="mn-menu-icon">↓</span>
-                  <span>{t('page.copyMarkdown')}</span>
-                </button>
-                <button type="button" className="mn-menu-item" onClick={() => void handleExportMarkdown()}>
-                  <span className="mn-menu-icon">⤓</span>
-                  <span>{t('page.exportMarkdown')}</span>
-                </button>
-                <button
-                  type="button"
-                  className="mn-menu-item"
-                  onClick={() => {
-                    setActionsMenuOpen(false)
-                    onCreateChildPage(page.spaceId, page.id)
-                  }}
-                >
-                  <span className="mn-menu-icon">+</span>
-                  <span>{t('sidebar.addChild')}</span>
-                </button>
-                <div className="mn-menu-sep" />
-                <button
-                  type="button"
-                  className="mn-menu-item danger"
-                  onClick={() => {
-                    setActionsMenuOpen(false)
-                    onTrashPage({ ...page, title })
-                  }}
-                >
-                  <span className="mn-menu-icon">🗑️</span>
-                  <span>{t('page.moveToTrash')}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
+        <EditorTopbar
+          t={t}
+          page={page}
+          databaseId={bundle.databaseId}
+          databaseTitle={bundle.databaseTitle}
+          parentDb={parentDb}
+          allPages={allPages}
+          breadcrumbs={breadcrumbs}
+          title={title}
+          saveStatus={saveStatus}
+          saveLabel={saveLabel}
+          isFavorite={isFavorite}
+          isFullWidth={isFullWidth}
+          sidebarCollapsed={sidebarCollapsed}
+          topbarLeading={topbarLeading}
+          topbarExtra={topbarExtra}
+          actionsMenuOpen={actionsMenuOpen}
+          onToggleActionsMenu={() => setActionsMenuOpen(v => !v)}
+          onCloseActionsMenu={() => setActionsMenuOpen(false)}
+          onExpandSidebar={onExpandSidebar}
+          onNavigatePage={onNavigatePage}
+          onCreateChildPage={onCreateChildPage}
+          onOpenDbPage={handleOpenDbPageBridge}
+          onToggleFavorite={() => {
+            const next = !isFavorite
+            setIsFavorite(next)
+            scheduleSave({ isFavorite: next }, true)
+          }}
+          onToggleFullWidth={() => {
+            const next = !isFullWidth
+            setIsFullWidth(next)
+            scheduleSave({ isFullWidth: next }, true)
+            setActionsMenuOpen(false)
+          }}
+          onCopyMarkdown={() => void handleCopyMarkdown()}
+          onExportMarkdown={() => void handleExportMarkdown()}
+          onTrashPage={onTrashPage}
+          onAskDshAi={onAskDshAi}
+        />
       )}
 
       {/* Scrollable Page Body */}
       <div className="mn-scroll-area">
         {coverStyle && (
-          <div className="mn-cover" style={{ background: coverStyle }}>
-            <div className={`mn-cover-actions${coverPickerOpen ? ' open' : ''}`} onClick={e => e.stopPropagation()}>
-              <button type="button" className="mn-cover-btn" onClick={() => setCoverPickerOpen(v => !v)}>
-                {t('page.changeCover')}
-              </button>
-              <button type="button" className="mn-cover-btn" onClick={() => coverInputRef.current?.click()}>
-                {t('page.uploadCover')}
-              </button>
-              <button
-                type="button"
-                className="mn-cover-btn"
-                onClick={() => {
-                  setCover(null)
-                  setCoverPickerOpen(false)
-                  scheduleSave({ cover: null }, true)
-                }}
-              >
-                {t('page.removeCover')}
-              </button>
-            </div>
-            {coverPickerOpen && (
-              <div className="mn-popover abs" style={{ right: 20, bottom: 48 }} onClick={e => e.stopPropagation()}>
-                <div className="mn-cover-grid">
-                  {COVER_PRESETS.map(preset => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      className="mn-cover-swatch"
-                      title={preset.label}
-                      style={{ background: preset.style }}
-                      onClick={() => {
-                        setCover(preset.id)
-                        setCoverPickerOpen(false)
-                        scheduleSave({ cover: preset.id }, true)
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <EditorCover
+            t={t}
+            coverStyle={coverStyle}
+            coverPickerOpen={coverPickerOpen}
+            coverInputRef={coverInputRef}
+            onToggleCoverPicker={() => setCoverPickerOpen(v => !v)}
+            onSelectCover={(coverId) => {
+              setCover(coverId)
+              setCoverPickerOpen(false)
+              scheduleSave({ cover: coverId }, true)
+            }}
+          />
         )}
 
         <div className={`mn-page-container${isFullWidth ? ' full-width' : ''}`}>
           {/* Page Header */}
-          <div className="mn-page-header" onClick={e => e.stopPropagation()}>
-            <div className={`mn-header-controls${(!icon || !cover || iconPickerOpen || coverPickerOpen) ? ' visible' : ''}`}>
-              <div style={{ position: 'relative' }}>
-                <button
-                  type="button"
-                  className="mn-subtle-btn"
-                  onClick={() => {
-                    setCoverPickerOpen(false)
-                    setIconPickerOpen(v => !v)
-                  }}
-                >
-                  {icon ? t('page.changeIcon') : `☺ ${t('page.addIcon')}`}
-                </button>
-                {iconPickerOpen && !icon && (
-                  <div className="mn-popover abs" style={{ left: 0, top: 28, width: 272 }}>
-                    <div className="mn-emoji-grid">
-                      {CURATED_EMOJIS.map(em => (
-                        <button
-                          key={em}
-                          type="button"
-                          className="mn-emoji-btn"
-                          onClick={() => {
-                            setIcon(em)
-                            setIconPickerOpen(false)
-                            scheduleSave({ icon: em }, true)
-                          }}
-                        >
-                          {em}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {!cover && (
-                <div style={{ position: 'relative' }}>
-                  <button
-                    type="button"
-                    className="mn-subtle-btn"
-                    onClick={() => {
-                      setIconPickerOpen(false)
-                      setCoverPickerOpen(v => !v)
-                    }}
-                  >
-                    🖼 {t('page.addCover')}
-                  </button>
-                  {coverPickerOpen && (
-                    <div className="mn-popover abs" style={{ left: 0, top: 28 }}>
-                      <div className="mn-cover-grid">
-                        {COVER_PRESETS.map(preset => (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            className="mn-cover-swatch"
-                            title={preset.label}
-                            style={{ background: preset.style }}
-                            onClick={() => {
-                              setCover(preset.id)
-                              setCoverPickerOpen(false)
-                              scheduleSave({ cover: preset.id }, true)
-                            }}
-                          />
-                        ))}
-                      </div>
-                      <div className="mn-menu-sep" />
-                      <button
-                        type="button"
-                        className="mn-menu-item"
-                        onClick={() => coverInputRef.current?.click()}
-                      >
-                        <span className="mn-menu-icon">↑</span>
-                        <span>{t('page.uploadCover')}</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {icon && (
-              <div className="mn-page-icon-row">
-                <button
-                  type="button"
-                  className="mn-page-icon-btn"
-                  onClick={() => {
-                    setCoverPickerOpen(false)
-                    setIconPickerOpen(v => !v)
-                  }}
-                >
-                  {icon}
-                </button>
-                {iconPickerOpen && (
-                  <div className="mn-popover abs" style={{ left: 0, top: 62, width: 272 }}>
-                    <div className="mn-emoji-grid">
-                      {CURATED_EMOJIS.map(em => (
-                        <button
-                          key={em}
-                          type="button"
-                          className="mn-emoji-btn"
-                          onClick={() => {
-                            setIcon(em)
-                            setIconPickerOpen(false)
-                            scheduleSave({ icon: em }, true)
-                          }}
-                        >
-                          {em}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="mn-menu-sep" />
-                    <button
-                      type="button"
-                      className="mn-menu-item danger"
-                      onClick={() => {
-                        setIcon(null)
-                        setIconPickerOpen(false)
-                        scheduleSave({ icon: null }, true)
-                      }}
-                    >
-                      <span className="mn-menu-icon">✕</span>
-                      <span>{t('page.removeIcon')}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <input
-              ref={titleInputRef}
-              type="text"
-              className="mn-title-input"
-              value={title}
-              placeholder={t('page.titlePlaceholder')}
-              onCompositionStart={() => { isComposingRef.current = true }}
-              onCompositionEnd={(e) => {
-                isComposingRef.current = false
-                scheduleSave({ title: e.currentTarget.value })
-              }}
-              onChange={(e) => {
-                const next = e.target.value
-                setTitle(next)
-                scheduleSave({ title: next })
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  editor?.commands.focus('start')
-                }
-              }}
-            />
-          </div>
+          <EditorPageHeader
+            t={t}
+            title={title}
+            icon={icon}
+            cover={cover}
+            iconPickerOpen={iconPickerOpen}
+            coverPickerOpen={coverPickerOpen}
+            titleInputRef={titleInputRef}
+            coverInputRef={coverInputRef}
+            isComposingRef={isComposingRef}
+            onToggleIconPicker={() => {
+              setCoverPickerOpen(false)
+              setIconPickerOpen(v => !v)
+            }}
+            onToggleCoverPicker={() => {
+              setIconPickerOpen(false)
+              setCoverPickerOpen(v => !v)
+            }}
+            onSelectIcon={(nextIcon) => {
+              setIcon(nextIcon)
+              setIconPickerOpen(false)
+              scheduleSave({ icon: nextIcon }, true)
+            }}
+            onSelectCover={(coverId) => {
+              setCover(coverId)
+              setCoverPickerOpen(false)
+              scheduleSave({ cover: coverId }, true)
+            }}
+            onTitleChange={(next) => {
+              setTitle(next)
+              scheduleSave({ title: next })
+            }}
+            onTitleCommit={(val) => {
+              scheduleSave({ title: val })
+            }}
+            onFocusEditorStart={() => {
+              editor?.commands.focus('start')
+            }}
+          />
 
           {/* Compact Editable Property Table for full-page database rows */}
           {bundle.databaseId && !hideTopbar && rowTableProps.length > 0 && (
-            <div
-              className="mn-db-peek-props"
-              style={{
-                padding: '10px 0 14px',
-                marginBottom: 14,
-                borderTop: '1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.08))',
-                borderBottom: '1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.08))',
-              }}
-            >
-              {rowTableProps.map((prop) => {
-                const meta = PROPERTY_TYPE_META[prop.type]
-                return (
-                  <div key={prop.id} className="mn-db-peek-prop-row">
-                    <div className="mn-db-peek-prop-label" title={prop.name}>
-                      <span style={{ fontSize: 12, opacity: 0.72, width: 16, textAlign: 'center', flexShrink: 0 }}>
-                        {meta.icon}
-                      </span>
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {prop.name}
-                      </span>
-                    </div>
-                    <div className="mn-db-peek-prop-value">
-                      <PropertyCell
-                        property={prop}
-                        row={rowForPropsTable}
-                        value={rowProps[prop.id]}
-                        relationTargets={prop.type === 'relation' ? parentRelTargets[prop.id] : undefined}
-                        onChange={(nextVal) => void handleUpdateRowProperty(prop, nextVal)}
-                        onCreateOption={parentDb ? handleCreateRowOption : undefined}
-                        onOpenRow={handleOpenRowBridge}
-                        t={t}
-                      />
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+            <EditorRowPropsTable
+              t={t}
+              rowTableProps={rowTableProps}
+              rowForPropsTable={rowForPropsTable}
+              rowProps={rowProps}
+              parentDb={parentDb}
+              parentRelTargets={parentRelTargets}
+              onUpdateRowProperty={handleUpdateRowProperty}
+              onCreateRowOption={handleCreateRowOption}
+              onOpenRow={handleOpenRowBridge}
+            />
           )}
 
           {/* Editor Area with Coordinate-Tracked 6-dot Block Handle */}
@@ -1875,633 +1458,60 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       />
 
       {/* Slash Command / Inline Page Link Popover (portaled to body) */}
-      {triggerMenu && editor && typeof document !== 'undefined' && createPortal(
-        <div
-          className="mn-popover"
-          style={{
-            left: Math.max(8, Math.min(triggerMenu.left, window.innerWidth - 280)),
-            top: Math.max(8, Math.min(triggerMenu.top, window.innerHeight - 320)),
-            width: 268,
-            zIndex: 9100,
-          }}
-          onMouseDown={e => e.preventDefault()}
-        >
-          {triggerMenu.kind === 'slash' ? (
-            filteredSlash.length === 0 ? (
-              <div className="mn-tree-empty" style={{ paddingLeft: 8 }}>{t('slash.noResults')}</div>
-            ) : (
-              filteredSlash.map((cmd, idx) => (
-                <button
-                  key={cmd.id}
-                  type="button"
-                  className={`mn-menu-item${idx === triggerIndex ? ' active' : ''}`}
-                  onMouseEnter={() => setTriggerIndex(idx)}
-                  onClick={() => executeSlash(editor, cmd, triggerMenu.range)}
-                >
-                  <span className="mn-menu-icon">{cmd.icon}</span>
-                  <span className="mn-menu-meta">
-                    <span>{t(cmd.labelKey)}</span>
-                    <span className="mn-menu-desc">{cmd.desc}</span>
-                  </span>
-                </button>
-              ))
-            )
-          ) : (
-            filteredPages.length === 0 ? (
-              <div className="mn-tree-empty" style={{ paddingLeft: 8 }}>{t('link.noPages')}</div>
-            ) : (
-              filteredPages.map((target, idx) => (
-                <button
-                  key={target.id}
-                  type="button"
-                  className={`mn-menu-item${idx === triggerIndex ? ' active' : ''}`}
-                  onMouseEnter={() => setTriggerIndex(idx)}
-                  onClick={() => executePageLink(editor, target, triggerMenu.range)}
-                >
-                  <span className="mn-menu-icon">{target.icon || '📄'}</span>
-                  <span className="mn-tree-label">{target.title || t('page.untitled')}</span>
-                </button>
-              ))
-            )
-          )}
-        </div>,
-        document.body,
+      {triggerMenu && editor && (
+        <EditorTriggerMenu
+          t={t}
+          editor={editor}
+          triggerMenu={triggerMenu}
+          triggerIndex={triggerIndex}
+          filteredSlash={filteredSlash}
+          filteredPages={filteredPages}
+          onHoverIndex={setTriggerIndex}
+          onExecuteSlash={executeSlash}
+          onExecutePageLink={executePageLink}
+        />
       )}
 
       {/* Table Floating Toolbar (compact two-level Notion/Feishu-style) */}
-      {tableToolbar && !bubble && editor && typeof document !== 'undefined' && createPortal(
-        (() => {
-          const currentBg = String(
-            editor.getAttributes('tableHeader').bgColor || editor.getAttributes('tableCell').bgColor || '',
-          )
-          const swatchMap: Record<string, string> = {
-            '': 'transparent',
-            gray: 'rgba(148, 163, 184, 0.28)',
-            blue: 'rgba(59, 130, 246, 0.26)',
-            green: 'rgba(16, 185, 129, 0.26)',
-            amber: 'rgba(245, 158, 11, 0.28)',
-            red: 'rgba(239, 68, 68, 0.25)',
-          }
-          const canMerge = editor.can().mergeCells()
-          const canSplit = editor.can().splitCell()
-
-          return (
-            <div
-              className="mn-table-toolbar"
-              style={{ left: tableToolbar.left, top: tableToolbar.top }}
-              onMouseDown={e => e.preventDefault()}
-              onClick={e => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                className="mn-table-toolbar-btn"
-                title={t('table.addRowAfter')}
-                onClick={() => {
-                  editor.chain().focus().addRowAfter().run()
-                  scheduleSave({ contentJson: editor.getJSON() })
-                }}
-              >
-                {t('table.addRow')}
-              </button>
-              <button
-                type="button"
-                className="mn-table-toolbar-btn"
-                title={t('table.addColAfter')}
-                onClick={() => {
-                  editor.chain().focus().addColumnAfter().run()
-                  scheduleSave({ contentJson: editor.getJSON() })
-                }}
-              >
-                {t('table.addCol')}
-              </button>
-              <div className="mn-table-toolbar-sep" />
-              {([
-                ['left', '◧', 'table.alignLeft'],
-                ['center', '◫', 'table.alignCenter'],
-                ['right', '◨', 'table.alignRight'],
-              ] as const).map(([align, icon, labelKey]) => {
-                const active = (editor.getAttributes('tableHeader').align || editor.getAttributes('tableCell').align) === align
-                return (
-                  <button
-                    key={align}
-                    type="button"
-                    className={`mn-table-toolbar-btn${active ? ' active' : ''}`}
-                    title={t(labelKey)}
-                    onClick={() => {
-                      editor.chain().focus().setCellAttribute('align', align).run()
-                      scheduleSave({ contentJson: editor.getJSON() })
-                    }}
-                  >
-                    {icon}
-                  </button>
-                )
-              })}
-              {(canMerge || canSplit) && <div className="mn-table-toolbar-sep" />}
-              {canMerge && (
-                <button
-                  type="button"
-                  className="mn-table-toolbar-btn"
-                  title={t('table.mergeCells')}
-                  onClick={() => {
-                    editor.chain().focus().mergeCells().run()
-                    scheduleSave({ contentJson: editor.getJSON() })
-                  }}
-                >
-                  ⊞
-                </button>
-              )}
-              {canSplit && (
-                <button
-                  type="button"
-                  className="mn-table-toolbar-btn"
-                  title={t('table.splitCell')}
-                  onClick={() => {
-                    editor.chain().focus().splitCell().run()
-                    scheduleSave({ contentJson: editor.getJSON() })
-                  }}
-                >
-                  ⊟
-                </button>
-              )}
-              <div className="mn-table-toolbar-sep" />
-              <button
-                type="button"
-                className={`mn-table-toolbar-btn mn-table-color-trigger${tableSubmenu === 'color' ? ' active' : ''}`}
-                title={t('table.cellBg')}
-                onClick={() => setTableSubmenu(prev => (prev === 'color' ? null : 'color'))}
-              >
-                <span className="mn-table-color-dot" style={{ background: swatchMap[currentBg] ?? 'transparent' }} />
-                <span className="mn-bubble-caret" aria-hidden="true">▾</span>
-              </button>
-              <button
-                type="button"
-                className={`mn-table-toolbar-btn${tableSubmenu === 'more' ? ' active' : ''}`}
-                title={t('table.more')}
-                aria-label={t('table.more')}
-                onClick={() => setTableSubmenu(prev => (prev === 'more' ? null : 'more'))}
-              >
-                ⋯
-              </button>
-
-              {tableSubmenu === 'color' && (
-                <div className="mn-table-subpop" onClick={e => e.stopPropagation()}>
-                  <div className="mn-table-swatches">
-                    {Object.entries(swatchMap).map(([id, swatchColor]) => (
-                      <button
-                        key={id || 'none'}
-                        type="button"
-                        className={`mn-table-swatch${currentBg === id ? ' active' : ''}`}
-                        style={{ background: swatchColor }}
-                        title={id || t('block.bgNone')}
-                        onClick={() => {
-                          editor.chain().focus().setCellAttribute('bgColor', id || null).run()
-                          scheduleSave({ contentJson: editor.getJSON() })
-                        }}
-                      >
-                        {id ? '' : '∅'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {tableSubmenu === 'more' && (
-                <div className="mn-table-subpop more" onClick={e => e.stopPropagation()}>
-                  <button
-                    type="button"
-                    className="mn-menu-item"
-                    onClick={() => {
-                      setTableSubmenu(null)
-                      editor.chain().focus().addRowBefore().run()
-                      scheduleSave({ contentJson: editor.getJSON() })
-                    }}
-                  >
-                    <span className="mn-menu-icon">↑</span>
-                    <span>{t('table.addRowBefore')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mn-menu-item"
-                    onClick={() => {
-                      setTableSubmenu(null)
-                      editor.chain().focus().addRowAfter().run()
-                      scheduleSave({ contentJson: editor.getJSON() })
-                    }}
-                  >
-                    <span className="mn-menu-icon">↓</span>
-                    <span>{t('table.addRowAfter')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mn-menu-item"
-                    onClick={() => {
-                      setTableSubmenu(null)
-                      editor.chain().focus().addColumnBefore().run()
-                      scheduleSave({ contentJson: editor.getJSON() })
-                    }}
-                  >
-                    <span className="mn-menu-icon">←</span>
-                    <span>{t('table.addColBefore')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mn-menu-item"
-                    onClick={() => {
-                      setTableSubmenu(null)
-                      editor.chain().focus().addColumnAfter().run()
-                      scheduleSave({ contentJson: editor.getJSON() })
-                    }}
-                  >
-                    <span className="mn-menu-icon">→</span>
-                    <span>{t('table.addColAfter')}</span>
-                  </button>
-                  <div className="mn-menu-sep" />
-                  <button
-                    type="button"
-                    className="mn-menu-item"
-                    onClick={() => {
-                      setTableSubmenu(null)
-                      editor.chain().focus().deleteRow().run()
-                      scheduleSave({ contentJson: editor.getJSON() })
-                    }}
-                  >
-                    <span className="mn-menu-icon">−</span>
-                    <span>{t('table.deleteRow')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mn-menu-item"
-                    onClick={() => {
-                      setTableSubmenu(null)
-                      editor.chain().focus().deleteColumn().run()
-                      scheduleSave({ contentJson: editor.getJSON() })
-                    }}
-                  >
-                    <span className="mn-menu-icon">−</span>
-                    <span>{t('table.deleteCol')}</span>
-                  </button>
-                  <div className="mn-menu-sep" />
-                  <button
-                    type="button"
-                    className="mn-menu-item"
-                    onClick={() => {
-                      setTableSubmenu(null)
-                      editor.chain().focus().toggleHeaderRow().run()
-                      scheduleSave({ contentJson: editor.getJSON() })
-                    }}
-                  >
-                    <span className="mn-menu-icon">▤</span>
-                    <span>{t('table.toggleHeader')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mn-menu-item"
-                    onClick={() => {
-                      setTableSubmenu(null)
-                      editor.chain().focus().toggleHeaderColumn().run()
-                      scheduleSave({ contentJson: editor.getJSON() })
-                    }}
-                  >
-                    <span className="mn-menu-icon">▥</span>
-                    <span>{t('table.toggleHeaderCol')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mn-menu-item"
-                    onClick={() => {
-                      setTableSubmenu(null)
-                      equalizeActiveTableColumns(editor)
-                    }}
-                  >
-                    <span className="mn-menu-icon">⇆</span>
-                    <span>{t('table.equalizeCols')}</span>
-                  </button>
-                  <div className="mn-menu-sep" />
-                  <button
-                    type="button"
-                    className="mn-menu-item danger"
-                    onClick={() => {
-                      setTableSubmenu(null)
-                      editor.chain().focus().deleteTable().run()
-                      setTableToolbar(null)
-                      scheduleSave({ contentJson: editor.getJSON() })
-                    }}
-                  >
-                    <span className="mn-menu-icon">🗑️</span>
-                    <span>{t('table.deleteTable')}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )
-        })(),
-        document.body,
+      {tableToolbar && !bubble && editor && (
+        <EditorTableToolbar
+          t={t}
+          editor={editor}
+          position={tableToolbar}
+          submenu={tableSubmenu}
+          onSetSubmenu={setTableSubmenu}
+          onScheduleSave={scheduleSave}
+          onEqualizeColumns={equalizeActiveTableColumns}
+          onDeleteTable={() => setTableToolbar(null)}
+        />
       )}
 
-      {bubble && editor && typeof document !== 'undefined' && createPortal(
-        <div
-          className="mn-bubble"
-          style={{ left: bubble.left, top: bubble.top }}
-          onClick={e => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            className="mn-bubble-btn ai"
-            title={t('ai.bubbleTooltip')}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => {
-              const { from, to } = editor.state.selection
-              const selected = editor.state.doc.textBetween(from, to, '\n')
-              const pageText = editor.getText({ blockSeparator: '\n\n' }).slice(0, 6000)
-              setAiPanel({
-                mode: 'selection',
-                anchor: { left: bubble.left, top: bubble.top + 42 },
-                selectionRange: { from, to },
-                selectedText: selected,
-                pageContext: `${title ? `# ${title}\n\n` : ''}${pageText}`,
-              })
-              setBubble(null)
-              setBubbleSubmenu(null)
-            }}
-          >
-            <span aria-hidden="true">✦</span>
-            <span>{t('ai.bubbleLabel')}</span>
-          </button>
-          <div className="mn-bubble-sep" />
-          <button
-            type="button"
-            className={`mn-bubble-btn${editor.isActive('bold') ? ' active' : ''}`}
-            title={t('bubble.bold')}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => editor.chain().focus().toggleBold().run()}
-          >
-            <b>B</b>
-          </button>
-          <button
-            type="button"
-            className={`mn-bubble-btn${editor.isActive('italic') ? ' active' : ''}`}
-            title={t('bubble.italic')}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => editor.chain().focus().toggleItalic().run()}
-          >
-            <i>I</i>
-          </button>
-          <button
-            type="button"
-            className={`mn-bubble-btn${editor.isActive('underline') ? ' active' : ''}`}
-            title={t('bubble.underline')}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => editor.chain().focus().toggleUnderline().run()}
-          >
-            <u>U</u>
-          </button>
-          <button
-            type="button"
-            className={`mn-bubble-btn${editor.isActive('strike') ? ' active' : ''}`}
-            title={t('bubble.strike')}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => editor.chain().focus().toggleStrike().run()}
-          >
-            <s>S</s>
-          </button>
-          <button
-            type="button"
-            className={`mn-bubble-btn${editor.isActive('code') ? ' active' : ''}`}
-            title={t('bubble.code')}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => editor.chain().focus().toggleCode().run()}
-          >
-            {'</>'}
-          </button>
-          <div className="mn-bubble-sep" />
-          <button
-            type="button"
-            className={`mn-bubble-btn${editor.isActive('link') || bubbleSubmenu === 'link' ? ' active' : ''}`}
-            title={t('bubble.link')}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => {
-              captureBubbleSelection()
-              const currentHref = String(editor.getAttributes('link').href || '')
-              setLinkInput(currentHref)
-              setLinkError(null)
-              setBubbleSubmenu(prev => (prev === 'link' ? null : 'link'))
-            }}
-          >
-            🔗
-          </button>
-          <button
-            type="button"
-            className={`mn-bubble-btn mn-bubble-color-btn${bubbleSubmenu === 'color' ? ' active' : ''}`}
-            title={t('bubble.color')}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => {
-              captureBubbleSelection()
-              setLinkError(null)
-              setBubbleSubmenu(prev => (prev === 'color' ? null : 'color'))
-            }}
-          >
-            <span
-              className="mn-bubble-color-glyph"
-              style={{
-                color: (editor.getAttributes('textStyle').color as string | undefined) || undefined,
-                background: (editor.getAttributes('highlight').color as string | undefined) || undefined,
-              }}
-            >
-              A
-            </span>
-            <span className="mn-bubble-caret" aria-hidden="true">▾</span>
-          </button>
-          <button
-            type="button"
-            className="mn-bubble-btn"
-            title={t('bubble.clearFormat')}
-            onMouseDown={e => e.preventDefault()}
-            onClick={() => {
-              setBubbleSubmenu(null)
-              editor.chain().focus().unsetAllMarks().run()
-            }}
-          >
-            Tx
-          </button>
-          <div className="mn-bubble-sep" />
-          <select
-            className="mn-bubble-btn"
-            style={{ fontSize: 12, paddingRight: 2 }}
-            value={
-              editor.isActive('heading', { level: 1 }) ? 'h1'
-                : editor.isActive('heading', { level: 2 }) ? 'h2'
-                  : editor.isActive('heading', { level: 3 }) ? 'h3'
-                    : 'paragraph'
-            }
-            onChange={(e) => {
-              const v = e.target.value
-              if (v === 'paragraph') editor.chain().focus().setParagraph().run()
-              else if (v === 'h1') editor.chain().focus().setHeading({ level: 1 }).run()
-              else if (v === 'h2') editor.chain().focus().setHeading({ level: 2 }).run()
-              else if (v === 'h3') editor.chain().focus().setHeading({ level: 3 }).run()
-            }}
-          >
-            <option value="paragraph">{t('block.paragraph')}</option>
-            <option value="h1">{t('block.h1')}</option>
-            <option value="h2">{t('block.h2')}</option>
-            <option value="h3">{t('block.h3')}</option>
-          </select>
-        </div>,
-        document.body,
-      )}
-
-      {/* Selection Bubble Secondary Popover (Link / Color) */}
-      {bubble && bubbleSubmenu && editor && typeof document !== 'undefined' && createPortal(
-        (() => {
-          const popWidth = bubbleSubmenu === 'link' ? 320 : 260
-          const estHeight = bubbleSubmenu === 'link' ? 104 : 248
-          const left = Math.max(12, Math.min(bubble.left, window.innerWidth - popWidth - 12))
-          const top = bubble.top + 42 + estHeight > window.innerHeight - 12 && bubble.top - estHeight - 8 >= 12
-            ? bubble.top - estHeight - 8
-            : Math.min(bubble.top + 42, Math.max(12, window.innerHeight - estHeight - 12))
-          const activeTextColor = String(editor.getAttributes('textStyle').color || '').toLowerCase()
-          const activeBgColor = String(editor.getAttributes('highlight').color || '').toLowerCase()
-          const activeHref = String(editor.getAttributes('link').href || '')
-
-          return (
-            <div
-              className="mn-bubble-subpop"
-              style={{ left, top }}
-              onClick={e => e.stopPropagation()}
-            >
-              {bubbleSubmenu === 'link' ? (
-                <form
-                  className="mn-link-pop"
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    handleLinkSubmit()
-                  }}
-                >
-                  <div className="mn-link-row">
-                    <input
-                      ref={linkInputRef}
-                      type="text"
-                      className="mn-link-input"
-                      placeholder={t('bubble.linkPlaceholder')}
-                      value={linkInput}
-                      onChange={(e) => {
-                        setLinkInput(e.target.value)
-                        if (linkError) setLinkError(null)
-                      }}
-                    />
-                    <button type="submit" className="mn-link-apply">
-                      {t('bubble.linkApply')}
-                    </button>
-                  </div>
-                  {linkError && <div className="mn-subpop-err">{linkError}</div>}
-                  {activeHref && (
-                    <div className="mn-link-actions">
-                      <button
-                        type="button"
-                        className="mn-link-action-btn"
-                        onClick={() => {
-                          const safe = normalizeLinkUrl(activeHref)
-                          if (safe) window.open(safe, '_blank', 'noopener,noreferrer')
-                        }}
-                      >
-                        <span aria-hidden="true">↗</span>
-                        <span>{t('bubble.linkOpen')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="mn-link-action-btn danger"
-                        onClick={() => {
-                          withSavedSelection(c => c.extendMarkRange('link').unsetLink())
-                          setLinkInput('')
-                          setLinkError(null)
-                          setBubbleSubmenu(null)
-                        }}
-                      >
-                        <span aria-hidden="true">×</span>
-                        <span>{t('bubble.linkRemove')}</span>
-                      </button>
-                    </div>
-                  )}
-                </form>
-              ) : (
-                <div className="mn-color-pop">
-                  {recentColors.length > 0 && (
-                    <div className="mn-color-section">
-                      <div className="mn-color-section-title">{t('bubble.recentColors')}</div>
-                      <div className="mn-color-recent-row">
-                        {recentColors.map((entry, idx) => (
-                          <button
-                            key={`${entry.kind}:${entry.value}:${idx}`}
-                            type="button"
-                            className="mn-color-chip"
-                            title={`${entry.kind === 'text' ? t('bubble.textColor') : t('bubble.bgColor')}: ${entry.value}`}
-                            style={entry.kind === 'text' ? { color: entry.value } : { background: entry.value }}
-                            onMouseDown={e => e.preventDefault()}
-                            onClick={() => {
-                              if (entry.kind === 'text') applyTextColor(entry.value, true)
-                              else applyBgColor(entry.value, true)
-                            }}
-                          >
-                            A
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="mn-color-section">
-                    <div className="mn-color-section-title">{t('bubble.textColor')}</div>
-                    <div className="mn-color-grid">
-                      {TEXT_COLORS.map((c) => {
-                        const isSelected = c.value
-                          ? activeTextColor === c.value.toLowerCase()
-                          : !activeTextColor
-                        return (
-                          <button
-                            key={`tc_${c.id || 'default'}`}
-                            type="button"
-                            className={`mn-color-chip${isSelected ? ' active' : ''}`}
-                            title={c.label}
-                            style={{ color: c.value || undefined }}
-                            onMouseDown={e => e.preventDefault()}
-                            onClick={() => applyTextColor(c.value, Boolean(c.value))}
-                          >
-                            A
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="mn-color-section">
-                    <div className="mn-color-section-title">{t('bubble.bgColor')}</div>
-                    <div className="mn-color-grid">
-                      {HIGHLIGHT_COLORS.map((h) => {
-                        const isSelected = h.value
-                          ? activeBgColor === h.value.toLowerCase()
-                          : !activeBgColor
-                        return (
-                          <button
-                            key={`bg_${h.id || 'default'}`}
-                            type="button"
-                            className={`mn-color-chip${isSelected ? ' active' : ''}`}
-                            title={h.label}
-                            style={{ background: h.value || undefined }}
-                            onMouseDown={e => e.preventDefault()}
-                            onClick={() => applyBgColor(h.value, Boolean(h.value))}
-                          >
-                            A
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )
-        })(),
-        document.body,
+      {/* Selection Bubble Toolbar & Secondary Popover (Link / Color) */}
+      {bubble && editor && (
+        <EditorBubbleToolbar
+          t={t}
+          editor={editor}
+          title={title}
+          bubble={bubble}
+          bubbleSubmenu={bubbleSubmenu}
+          linkInput={linkInput}
+          linkError={linkError}
+          linkInputRef={linkInputRef}
+          recentColors={recentColors}
+          onOpenAi={(payload) => {
+            setAiPanel(payload)
+            setBubble(null)
+            setBubbleSubmenu(null)
+          }}
+          onCaptureSelection={captureBubbleSelection}
+          onSetBubbleSubmenu={setBubbleSubmenu}
+          onSetLinkInput={setLinkInput}
+          onSetLinkError={setLinkError}
+          onLinkSubmit={handleLinkSubmit}
+          onWithSavedSelection={withSavedSelection}
+          onApplyTextColor={applyTextColor}
+          onApplyBgColor={applyBgColor}
+        />
       )}
 
       {/* Floating Database Embed Picker Modal */}
@@ -2530,73 +1540,12 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       )}
 
       {/* 6-dot Block Action Menu (portaled to body for reliable Electron clicking) */}
-      {blockMenuPos && typeof document !== 'undefined' && createPortal(
-        <div
-          className="mn-popover"
-          style={{
-            left: Math.max(8, Math.min(blockMenuPos.x, window.innerWidth - 230)),
-            top: Math.max(8, Math.min(blockMenuPos.y, window.innerHeight - 360)),
-            width: 215,
-            zIndex: 9200,
-          }}
-          onClick={e => e.stopPropagation()}
-        >
-          <div className="mn-menu-label">{t('block.turnInto')}</div>
-          {[
-            ['paragraph', 'block.paragraph', '¶'],
-            ['h1', 'block.h1', 'H1'],
-            ['h2', 'block.h2', 'H2'],
-            ['h3', 'block.h3', 'H3'],
-            ['taskList', 'block.taskList', '☑'],
-            ['bulletList', 'block.bulletList', '•'],
-            ['quote', 'block.quote', '❝'],
-            ['code', 'block.code', '</>'],
-          ].map(([id, key, ico]) => (
-            <button
-              key={id}
-              type="button"
-              className="mn-menu-item"
-              onClick={() => applyBlockAction('turn', blockMenuPos.block, id)}
-            >
-              <span className="mn-menu-icon">{ico}</span>
-              <span>{t(key)}</span>
-            </button>
-          ))}
-          <div className="mn-menu-sep" />
-          <div className="mn-menu-label">{t('block.bgColor')}</div>
-          <div className="mn-color-row">
-            {BLOCK_BG_COLORS.map(bg => (
-              <button
-                key={bg.id || 'none'}
-                type="button"
-                className="mn-swatch"
-                title={bg.label}
-                style={{ background: bg.color }}
-                onClick={() => applyBlockAction('bg', blockMenuPos.block, bg.id)}
-              >
-                {bg.id ? '' : '∅'}
-              </button>
-            ))}
-          </div>
-          <div className="mn-menu-sep" />
-          <button
-            type="button"
-            className="mn-menu-item"
-            onClick={() => applyBlockAction('duplicate', blockMenuPos.block)}
-          >
-            <span className="mn-menu-icon">⧉</span>
-            <span>{t('block.duplicate')}</span>
-          </button>
-          <button
-            type="button"
-            className="mn-menu-item danger"
-            onClick={() => applyBlockAction('delete', blockMenuPos.block)}
-          >
-            <span className="mn-menu-icon">🗑️</span>
-            <span>{t('block.delete')}</span>
-          </button>
-        </div>,
-        document.body,
+      {blockMenuPos && (
+        <EditorBlockMenu
+          t={t}
+          menu={blockMenuPos}
+          onApplyAction={applyBlockAction}
+        />
       )}
     </div>
   )
