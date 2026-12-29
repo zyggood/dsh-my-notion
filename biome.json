@@ -1,0 +1,52 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+	"files": {
+		"includes": [
+			"client/**/*.ts",
+			"client/**/*.tsx",
+			"shared/**/*.js",
+			"lib/**/*.js",
+			"!lib/client.js",
+			"!lib/editor-chunk.js"
+		]
+	},
+	"formatter": {
+		"enabled": false
+	},
+	"assist": {
+		"enabled": false
+	},
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"style": {
+				"noNonNullAssertion": "off",
+				"useTemplate": "off",
+				"noParameterAssign": "off"
+			},
+			"a11y": {
+				"preset": "none"
+			},
+			"suspicious": {
+				"noExplicitAny": "warn",
+				"noArrayIndexKey": "off",
+				"noAssignInExpressions": "off",
+				"noControlCharactersInRegex": "off",
+				"noShadowRestrictedNames": "off"
+			},
+			"complexity": {
+				"noForEach": "off",
+				"useLiteralKeys": "off",
+				"noStaticOnlyClass": "off"
+			},
+			"security": {
+				"noDangerouslySetInnerHtml": "off"
+			},
+			"correctness": {
+				"useExhaustiveDependencies": "warn",
+				"noComponentHookFactories": "off"
+			}
+		}
+	}
+}

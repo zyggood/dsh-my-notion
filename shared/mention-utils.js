@@ -14,7 +14,7 @@ const MY_NOTION_REF_RE = /@\[(?:My Notion(?: DB)?:\s*)?([^\]]+)\]\(my-notion:\/\
  */
 export function sanitizeMentionLabel(title) {
   const cleaned = String(title ?? '')
-    .replace(/[\[\]()\r\n]+/g, ' ')
+    .replace(/[[\]()\r\n]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   return cleaned || 'Untitled'

@@ -2,7 +2,8 @@
  * Standalone data portability modal: Markdown export (ZIP / subfolder),
  * Markdown import (drag-and-drop or local path), and SQLite backup creation.
  */
-import React, { useEffect, useRef, useState } from 'react'
+import type React from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { collectDroppedImport, collectFilesFromInput, type DroppedImport } from '../lib/store-zip'
 import type { SpaceItem, TFn } from '../types'

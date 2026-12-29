@@ -82,7 +82,7 @@ export function parseFrontmatter(markdown) {
 }
 
 function parseLinkTarget(raw) {
-  let value = typeof raw === 'string' ? raw.trim() : ''
+  const value = typeof raw === 'string' ? raw.trim() : ''
   if (!value) return { href: '', title: null }
 
   if (value.startsWith('<')) {
@@ -267,7 +267,7 @@ const EMOJI_SHORTCODES = Object.freeze({
 })
 
 function unescapeInlineText(value) {
-  const unescaped = value.replace(/\\([\\`*_{}\[\]()#+\-.!~>|:$])/g, '$1')
+  const unescaped = value.replace(/\\([\\`*_{}[\]()#+\-.!~>|:$])/g, '$1')
   return decodeHtmlEntities(unescaped)
 }
 

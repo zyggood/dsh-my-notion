@@ -178,7 +178,7 @@ interface WorkspaceTopbarLeadingProps {
 
 function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element {
   const {
-    t, drawerPinned, drawerOpen, onToggleDrawer,
+    t, drawerPinned, onToggleDrawer,
     spaces, activeSpace, unboundWorkspaces, showCrumbSep = false,
     onSelectSpace, onBindWorkspace, onCreateSpace,
   } = props

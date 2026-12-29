@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { FooterTreeProps, FooterTreeSnapshot, PageMeta, SidebarMode, SpaceItem, TFn } from '../types'
+import type { FooterTreeProps, FooterTreeSnapshot, PageMeta, SidebarMode, SpaceItem, } from '../types'
 
 function Ico({ size = 14, d, w = 1.45, children }: { size?: number; d?: string; w?: number; children?: JSX.Element }): JSX.Element {
   return (

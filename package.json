@@ -51,6 +51,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.shared.json",
+    "lint": "biome lint client shared lib",
     "test": "node --test test/*.test.mjs"
   },
   "dsh": {
@@ -88,6 +89,7 @@
     "lowlight": "^3.3.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@types/katex": "^0.16.8",
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",

@@ -78,7 +78,7 @@ export function detectTrigger(editor: Editor): Omit<TriggerMenuState, 'left' | '
   const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\uFFFC')
 
   // Check `[[` page link trigger first.
-  const linkMatch = /\[\[([^\[\]\n]{0,40})$/.exec(textBefore)
+  const linkMatch = /\[\[([^[\]\n]{0,40})$/.exec(textBefore)
   if (linkMatch) {
     const startOffset = textBefore.length - linkMatch[0].length
     return {
@@ -89,7 +89,7 @@ export function detectTrigger(editor: Editor): Omit<TriggerMenuState, 'left' | '
   }
 
   // Check `/` slash command trigger (start of line or preceded by whitespace).
-  const slashMatch = /(?:^|\s)\/([^\s\/]{0,30})$/.exec(textBefore)
+  const slashMatch = /(?:^|\s)\/([^\s/]{0,30})$/.exec(textBefore)
   if (slashMatch) {
     const raw = slashMatch[0]
     const slashOffset = raw.startsWith('/') ? 0 : 1
