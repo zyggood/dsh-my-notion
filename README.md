@@ -18,10 +18,10 @@ Install from npm:
 dsh plugin add dsh-my-notion
 ```
 
-To target a specific profile:
+To target a specific profile (e.g., `web`):
 
 ```sh
-dsh plugin --profile <name> add dsh-my-notion
+dsh plugin --profile web add dsh-my-notion
 ```
 
 Or install from a local checkout:
@@ -88,3 +88,7 @@ npm test
 ## License
 
 [MIT](./LICENSE)
+
+## DSH Plugin Listing Authorization
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
