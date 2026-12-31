@@ -2,13 +2,23 @@
  * Collapsible `My Notion` space & nested page tree mounted in DSH's left
  * sidebar footer (`sidebar.footer.action` slot, directly above Settings).
  *
- * Pure React with zero TipTap/ProseMirror or `@deepseek-ai/dsh-client-*`
- * imports so it stays tiny inside `lib/client.js`.
- * Makes zero network requests until expanded for the first time.
+ * Lives inside `lib/editor-chunk.js` (lazy-loaded on first expand or when
+ * `replace` mode is active with My Notion open). Mirrors the internal Sidebar
+ * drawer's capabilities: space CRUD (`SpaceModal`), right-click & `⋯` context
+ * menus on spaces, pages, and favorites, drag-and-drop reorder/reparent/
+ * cross-space moves, and bidirectional sync with `Workspace`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
-import type { FooterTreeProps, FooterTreeSnapshot, PageMeta, SidebarMode, SpaceItem, } from '../types'
+import type { FooterTreeProps, FooterTreeSnapshot, PageMeta, SidebarMode, SpaceItem, WorkspaceEntry } from '../types'
+import { SpaceModal } from './SpaceModal'
+
+type DropZone = 'before' | 'into' | 'after'
+type ContextMenuState =
+  | { kind: 'page'; page: PageMeta; x: number; y: number }
+  | { kind: 'space'; space: SpaceItem; x: number; y: number }
+type TemplateMenuState = { spaceId: string; parentId: string | null; x: number; y: number }
 
 function Ico({ size = 14, d, w = 1.45, children }: { size?: number; d?: string; w?: number; children?: JSX.Element }): JSX.Element {
   return (
@@ -62,6 +72,7 @@ interface FooterTreeState {
   error: string | null
   spaces: SpaceItem[]
   pages: PageMeta[]
+  workspaces: WorkspaceEntry[]
   selectedPageId: string | null
   activeSpaceId: string | null
 }
@@ -74,6 +85,12 @@ export interface FooterTreeStore {
   createPage(spaceId: string, parentId: string | null): Promise<string | null>
   createDatabase(spaceId: string, parentId: string | null, template: 'blank' | 'tasks' | 'notes'): Promise<string | null>
   trashPage(pageId: string): Promise<string[]>
+  createSpace(data: { name: string; icon: string; boundWorkspacePath: string | null }): Promise<SpaceItem | null>
+  updateSpace(id: string, data: { name: string; icon: string; boundWorkspacePath: string | null }): Promise<SpaceItem | null>
+  deleteSpace(id: string): Promise<boolean>
+  toggleFavorite(page: PageMeta): Promise<boolean>
+  duplicatePage(source: PageMeta, untitledLabel: string): Promise<string | null>
+  movePage(id: string, targetSpaceId: string, targetParentId: string | null, sortOrder?: number): Promise<boolean>
 }
 
 export function createFooterTreeStore(): FooterTreeStore {
@@ -83,6 +100,7 @@ export function createFooterTreeStore(): FooterTreeStore {
     error: null,
     spaces: [],
     pages: [],
+    workspaces: [],
     selectedPageId: null,
     activeSpaceId: null,
   }
@@ -112,6 +130,7 @@ export function createFooterTreeStore(): FooterTreeStore {
           error: null,
           spaces: Array.isArray(val?.spaces) ? val.spaces : [],
           pages: Array.isArray(val?.pages) ? val.pages : [],
+          workspaces: Array.isArray(val?.workspaces) ? val.workspaces : [],
         })
       } catch (err) {
         emit({
@@ -178,6 +197,113 @@ export function createFooterTreeStore(): FooterTreeStore {
         return []
       }
     },
+    async createSpace(data) {
+      try {
+        const created = await postJson('/api/dsh-my-notion/spaces/create', data) as SpaceItem | null
+        if (!created?.id) return null
+        emit({
+          loaded: true,
+          error: null,
+          spaces: state.spaces.some(s => s.id === created.id) ? state.spaces : [...state.spaces, created],
+          activeSpaceId: created.id,
+        })
+        return created
+      } catch (err) {
+        emit({ error: err instanceof Error ? err.message : String(err) })
+        return null
+      }
+    },
+    async updateSpace(id, data) {
+      try {
+        const updated = await postJson('/api/dsh-my-notion/spaces/update', { id, ...data }) as SpaceItem | null
+        if (!updated?.id) return null
+        emit({
+          error: null,
+          spaces: state.spaces.map(s => (s.id === updated.id ? updated : s)),
+        })
+        return updated
+      } catch (err) {
+        emit({ error: err instanceof Error ? err.message : String(err) })
+        return null
+      }
+    },
+    async deleteSpace(id) {
+      try {
+        await postJson('/api/dsh-my-notion/spaces/delete', { id })
+        const nextSpaces = state.spaces.filter(s => s.id !== id)
+        const nextPages = state.pages.filter(p => p.spaceId !== id)
+        const selectedGone = state.selectedPageId ? !nextPages.some(p => p.id === state.selectedPageId) : false
+        emit({
+          error: null,
+          spaces: nextSpaces,
+          pages: nextPages,
+          selectedPageId: selectedGone ? null : state.selectedPageId,
+          activeSpaceId: state.activeSpaceId === id ? (nextSpaces[0]?.id ?? null) : state.activeSpaceId,
+        })
+        return true
+      } catch (err) {
+        emit({ error: err instanceof Error ? err.message : String(err) })
+        return false
+      }
+    },
+    async toggleFavorite(page) {
+      try {
+        const val = await postJson('/api/dsh-my-notion/pages/save', { id: page.id, isFavorite: !page.isFavorite })
+        const savedPage = val?.page as PageMeta | undefined
+        if (!savedPage) return false
+        emit({
+          error: null,
+          pages: state.pages.map(p => (p.id === savedPage.id ? savedPage : p)),
+        })
+        return true
+      } catch (err) {
+        emit({ error: err instanceof Error ? err.message : String(err) })
+        return false
+      }
+    },
+    async duplicatePage(source, untitledLabel) {
+      try {
+        const orig = await postJson('/api/dsh-my-notion/pages/get', { id: source.id })
+        const createdVal = await postJson('/api/dsh-my-notion/pages/create', {
+          spaceId: source.spaceId,
+          parentId: source.parentId,
+          title: `${source.title || untitledLabel} (copy)`,
+          icon: source.icon,
+          cover: source.cover,
+          contentJson: orig?.page?.contentJson,
+        })
+        const created = createdVal?.page as PageMeta | undefined
+        if (!created) return null
+        emit({
+          loaded: true,
+          error: null,
+          pages: [...state.pages, created],
+          selectedPageId: created.id,
+          activeSpaceId: created.spaceId,
+        })
+        return created.id
+      } catch (err) {
+        emit({ error: err instanceof Error ? err.message : String(err) })
+        return null
+      }
+    },
+    async movePage(id, targetSpaceId, targetParentId, sortOrder) {
+      try {
+        await postJson('/api/dsh-my-notion/pages/move', { id, targetSpaceId, targetParentId, sortOrder })
+        const val = await postJson('/api/dsh-my-notion/bootstrap', {})
+        emit({
+          loaded: true,
+          error: null,
+          spaces: Array.isArray(val?.spaces) ? val.spaces : state.spaces,
+          pages: Array.isArray(val?.pages) ? val.pages : state.pages,
+          workspaces: Array.isArray(val?.workspaces) ? val.workspaces : state.workspaces,
+        })
+        return true
+      } catch (err) {
+        emit({ error: err instanceof Error ? err.message : String(err) })
+        return false
+      }
+    },
   }
 }
 
@@ -185,10 +311,11 @@ const sharedFooterTreeStore = createFooterTreeStore()
 
 export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
   const {
-    wide = true, t, sidebarMode, expanded, onExpandedChange,
+    wide = true, t, editorT, sidebarMode, expanded, onExpandedChange,
     getPanelActive, subscribePanelActive, getTreeSync, subscribeTreeSync,
     initialCreatePos, onConsumeInitialCreatePos,
-    onSelectPage, onOpenSearch, onOpenPanel, onOpenPortability, onOpenTrash, onPagesTrashed,
+    onSelectPage, onOpenSearch, onOpenPanel, onOpenPortability, onOpenTrash,
+    onPagesTrashed, onTreeMutated,
   } = props
   const store = sharedFooterTreeStore
   const [mode, setMode] = useState<SidebarMode>(() => sidebarMode.get())
@@ -200,8 +327,16 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
   const [createMenu, setCreateMenu] = useState<{ spaceId?: string; top: number; left: number } | null>(() => (
     initialCreatePos ? { ...initialCreatePos } : null
   ))
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
+  const [templateMenu, setTemplateMenu] = useState<TemplateMenuState | null>(null)
+  const [spaceModal, setSpaceModal] = useState<{ mode: 'create' | 'edit'; space?: SpaceItem } | null>(null)
+  const [draggedPageId, setDraggedPageId] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<{ kind: 'page'; id: string; zone: DropZone } | { kind: 'space'; id: string } | null>(null)
+
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null)
+  const tplMenuRef = useRef<HTMLDivElement | null>(null)
 
   const isReplaceSetting = mode === 'replace'
   const replacing = panelActive && isReplaceSetting
@@ -225,14 +360,22 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
   }, [initialCreatePos, onConsumeInitialCreatePos])
 
   useEffect(() => {
-    if (!createMenu) return
+    if (!createMenu && !contextMenu && !templateMenu) return
     const onPointerDown = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setCreateMenu(null)
-      }
+      const target = event.target as Node | null
+      if (createMenu && menuRef.current?.contains(target)) return
+      if (contextMenu && ctxMenuRef.current?.contains(target)) return
+      if (templateMenu && tplMenuRef.current?.contains(target)) return
+      setCreateMenu(null)
+      setContextMenu(null)
+      setTemplateMenu(null)
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setCreateMenu(null)
+      if (event.key === 'Escape') {
+        setCreateMenu(null)
+        setContextMenu(null)
+        setTemplateMenu(null)
+      }
     }
     document.addEventListener('mousedown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
@@ -240,7 +383,7 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
       document.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [createMenu])
+  }, [createMenu, contextMenu, templateMenu])
 
   useEffect(() => store.subscribe(() => setSnap(store.getSnapshot())), [store])
 
@@ -331,6 +474,17 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
 
   const favorites = useMemo(() => livePages.filter(p => p.isFavorite), [livePages])
 
+  const isDescendant = useCallback((ancestorId: string, candidateId: string): boolean => {
+    const visited = new Set<string>()
+    let cur: PageMeta | undefined = pageById.get(candidateId)
+    while (cur && cur.parentId && !visited.has(cur.id)) {
+      visited.add(cur.id)
+      if (cur.parentId === ancestorId) return true
+      cur = pageById.get(cur.parentId)
+    }
+    return false
+  }, [pageById])
+
   const toggleSpace = useCallback((spaceId: string) => {
     setExpandedSpaces((prev) => {
       const next = new Set(prev)
@@ -374,6 +528,13 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
     setCreateMenu(prev => (prev && prev.spaceId === spaceId ? null : { spaceId, top, left }))
   }, [])
 
+  const openSpaceModal = useCallback((modal: { mode: 'create' | 'edit'; space?: SpaceItem }) => {
+    if (store.getSnapshot().workspaces.length === 0) {
+      void store.refresh()
+    }
+    setSpaceModal(modal)
+  }, [store])
+
   const handleQuickCreate = useCallback(async (spaceId?: string, parentId: string | null = null) => {
     if (creating) return
     setCreateMenu(null)
@@ -388,32 +549,42 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
       }
       const pageId = await store.createPage(targetSpaceId, parentId)
       if (pageId) {
+        onTreeMutated?.()
         onSelectPage(pageId)
         onOpenPanel()
       }
     } finally {
       setCreating(false)
     }
-  }, [creating, resolveTargetSpaceId, store, onSelectPage, onOpenPanel])
+  }, [creating, resolveTargetSpaceId, onExpandedChange, store, onTreeMutated, onSelectPage, onOpenPanel])
 
-  const handleQuickCreateDatabase = useCallback(async (template: 'blank' | 'tasks' | 'notes', spaceId?: string) => {
+  const handleQuickCreateDatabase = useCallback(async (
+    template: 'blank' | 'tasks' | 'notes',
+    spaceId?: string,
+    parentId: string | null = null,
+  ) => {
     if (creating) return
     setCreateMenu(null)
+    setTemplateMenu(null)
     setCreating(true)
     try {
       const targetSpaceId = await resolveTargetSpaceId(spaceId)
       if (!targetSpaceId) return
       onExpandedChange(true)
       setExpandedSpaces(prev => new Set(prev).add(targetSpaceId))
-      const pageId = await store.createDatabase(targetSpaceId, null, template)
+      if (parentId) {
+        setExpandedPages(prev => new Set(prev).add(parentId))
+      }
+      const pageId = await store.createDatabase(targetSpaceId, parentId, template)
       if (pageId) {
+        onTreeMutated?.()
         onSelectPage(pageId)
         onOpenPanel()
       }
     } finally {
       setCreating(false)
     }
-  }, [creating, resolveTargetSpaceId, store, onSelectPage, onOpenPanel])
+  }, [creating, resolveTargetSpaceId, onExpandedChange, store, onTreeMutated, onSelectPage, onOpenPanel])
 
   const handleTrash = useCallback(async (pageId: string) => {
     const trashedIds = await store.trashPage(pageId)
@@ -422,8 +593,89 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
     }
   }, [store, onPagesTrashed])
 
+  const handleSpaceSubmit = useCallback(async (data: { name: string; icon: string; boundWorkspacePath: string | null }) => {
+    const modal = spaceModal
+    setSpaceModal(null)
+    if (!modal) return
+    if (modal.mode === 'create') {
+      const created = await store.createSpace(data)
+      if (created) {
+        setExpandedSpaces(prev => new Set(prev).add(created.id))
+        onTreeMutated?.()
+      }
+    } else if (modal.space) {
+      const updated = await store.updateSpace(modal.space.id, data)
+      if (updated) {
+        onTreeMutated?.()
+      }
+    }
+  }, [spaceModal, store, onTreeMutated])
+
+  const handleDeleteSpace = useCallback(async (space: SpaceItem) => {
+    const ok = await store.deleteSpace(space.id)
+    if (ok) {
+      onTreeMutated?.()
+    }
+  }, [store, onTreeMutated])
+
+  const handleToggleFavorite = useCallback(async (page: PageMeta) => {
+    const ok = await store.toggleFavorite(page)
+    if (ok) {
+      onTreeMutated?.()
+    }
+  }, [store, onTreeMutated])
+
+  const handleDuplicatePage = useCallback(async (page: PageMeta) => {
+    const newId = await store.duplicatePage(page, editorT('page.untitled'))
+    if (newId) {
+      onTreeMutated?.()
+      onSelectPage(newId)
+      onOpenPanel()
+    }
+  }, [store, editorT, onTreeMutated, onSelectPage, onOpenPanel])
+
+  const handleMovePage = useCallback(async (
+    id: string,
+    targetSpaceId: string,
+    targetParentId: string | null,
+    sortOrder?: number,
+  ) => {
+    const ok = await store.movePage(id, targetSpaceId, targetParentId, sortOrder)
+    if (ok) {
+      onTreeMutated?.()
+    }
+  }, [store, onTreeMutated])
+
+  const handleDropOnPage = useCallback((target: PageMeta, zone: DropZone) => {
+    const sourceId = draggedPageId
+    setDraggedPageId(null)
+    setDropTarget(null)
+    if (!sourceId || sourceId === target.id) return
+    if (isDescendant(sourceId, target.id)) return
+
+    if (zone === 'into') {
+      setExpandedPages(prev => new Set(prev).add(target.id))
+      void handleMovePage(sourceId, target.spaceId, target.id)
+      return
+    }
+
+    const siblings = (childrenByKey.get(`${target.spaceId}::${target.parentId ?? '__root__'}`) ?? [])
+      .filter(p => p.id !== sourceId)
+    const idx = siblings.findIndex(p => p.id === target.id)
+    let sortOrder: number
+    if (zone === 'before') {
+      const prev = idx > 0 ? siblings[idx - 1].sortOrder : target.sortOrder - 1000
+      sortOrder = (prev + target.sortOrder) / 2
+    } else {
+      const next = idx < siblings.length - 1 ? siblings[idx + 1].sortOrder : target.sortOrder + 1000
+      sortOrder = (target.sortOrder + next) / 2
+    }
+    void handleMovePage(sourceId, target.spaceId, target.parentId, sortOrder)
+  }, [draggedPageId, isDescendant, handleMovePage, childrenByKey])
+
   // Collapsed 56px rail already shows the My Notion icon in sidebar.panellist.
-  if (!wide) return null
+  // In `replace` mode, hide the footer tree completely while viewing Chat/Workspaces.
+  if (!wide || (isReplaceSetting && !panelActive)) return null
 
   const renderPageRows = (page: PageMeta, depth: number, visited: Set<string>): JSX.Element | null => {
     if (visited.has(page.id)) return null
@@ -433,13 +685,48 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
     const hasKids = kids.length > 0
     const isExpanded = expandedPages.has(page.id)
     const isActive = snap.selectedPageId === page.id
+    const dropClass = dropTarget?.kind === 'page' && dropTarget.id === page.id
+      ? ` drop-${dropTarget.zone}`
+      : ''
 
     return (
       <div key={page.id}>
         <div
-          className={`mn-ft-row${hasKids ? ' expandable' : ''}${isActive ? ' active' : ''}`}
+          className={`mn-ft-row${hasKids ? ' expandable' : ''}${isActive ? ' active' : ''}${dropClass}`}
           style={{ paddingInlineStart: `calc(var(--dsh-sidebar-row-padding, 12px) - var(--dsh-sidebar-paint-inset, 3px) + ${depth * 16}px)` }}
+          draggable
+          onDragStart={(e) => {
+            setDraggedPageId(page.id)
+            e.dataTransfer.effectAllowed = 'move'
+            e.dataTransfer.setData('text/plain', page.id)
+          }}
+          onDragEnd={() => {
+            setDraggedPageId(null)
+            setDropTarget(null)
+          }}
+          onDragOver={(e) => {
+            if (!draggedPageId || draggedPageId === page.id) return
+            e.preventDefault()
+            const rect = e.currentTarget.getBoundingClientRect()
+            const relY = (e.clientY - rect.top) / rect.height
+            const zone: DropZone = relY < 0.25 ? 'before' : (relY > 0.75 ? 'after' : 'into')
+            setDropTarget({ kind: 'page', id: page.id, zone })
+          }}
+          onDragLeave={() => {
+            setDropTarget(prev => (prev?.kind === 'page' && prev.id === page.id ? null : prev))
+          }}
+          onDrop={(e) => {
+            e.preventDefault()
+            const zone = dropTarget?.kind === 'page' && dropTarget.id === page.id ? dropTarget.zone : 'into'
+            handleDropOnPage(page, zone)
+          }}
           onClick={() => onSelectPage(page.id)}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            setCreateMenu(null)
+            setTemplateMenu(null)
+            setContextMenu({ kind: 'page', page, x: e.clientX, y: e.clientY })
+          }}
           title={page.title || t('footerTree.untitled')}
         >
           {hasKids ? (
@@ -473,6 +760,21 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
               }}
             >
               +
+            </button>
+            <button
+              type="button"
+              className="mn-ft-add"
+              title={editorT('sidebar.more')}
+              aria-label={editorT('sidebar.more')}
+              onClick={(e) => {
+                e.stopPropagation()
+                const rect = e.currentTarget.getBoundingClientRect()
+                setCreateMenu(null)
+                setTemplateMenu(null)
+                setContextMenu({ kind: 'page', page, x: rect.left, y: rect.bottom + 4 })
+              }}
+            >
+              ⋯
             </button>
             <button
               type="button"
@@ -554,58 +856,116 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
 
       {effectiveExpanded && (
         <>
-        <div ref={bodyRef} className="mn-ft-body">
-          {snap.loading && !snap.loaded && (
-            <div className="mn-ft-note">{t('footerTree.loading')}</div>
-          )}
-          {snap.error && (
-            <div className="mn-ft-note error">
-              <span>{snap.error}</span>
-              <button
-                type="button"
-                className="mn-ft-retry"
-                onClick={() => void store.refresh()}
-              >
-                {t('footerTree.retry')}
-              </button>
-            </div>
-          )}
-          {!snap.loading && !snap.error && snap.loaded && snap.spaces.length === 0 && (
-            <div className="mn-ft-note">{t('footerTree.empty')}</div>
-          )}
-
-          {favorites.length > 0 && (
-            <>
-              <div className="mn-ft-section">
-                <div className="mn-ft-section-label">{t('footerTree.favorites')}</div>
-                {favorites.map(page => (
-                  <div
-                    key={`fav:${page.id}`}
-                    className={`mn-ft-row${snap.selectedPageId === page.id ? ' active' : ''}`}
-                    onClick={() => onSelectPage(page.id)}
-                    title={page.title || t('footerTree.untitled')}
-                  >
-                    <span className={`mn-ft-slot${snap.selectedPageId === page.id ? ' active' : ''}`} aria-hidden="true"><PageGlyph page={page} /></span>
-                    <span className="mn-ft-label">{page.title || t('footerTree.untitled')}</span>
-                  </div>
-                ))}
+          <div ref={bodyRef} className="mn-ft-body">
+            {snap.loading && !snap.loaded && (
+              <div className="mn-ft-note">{t('footerTree.loading')}</div>
+            )}
+            {snap.error && (
+              <div className="mn-ft-note error">
+                <span>{snap.error}</span>
+                <button
+                  type="button"
+                  className="mn-ft-retry"
+                  onClick={() => void store.refresh()}
+                >
+                  {t('footerTree.retry')}
+                </button>
               </div>
-              <div className="mn-ft-divider" />
-            </>
-          )}
+            )}
+            {!snap.loading && !snap.error && snap.loaded && snap.spaces.length === 0 && (
+              <div className="mn-ft-note">{t('footerTree.empty')}</div>
+            )}
 
-          {snap.spaces.length > 0 && (
+            {favorites.length > 0 && (
+              <>
+                <div className="mn-ft-section">
+                  <div className="mn-ft-section-label">{t('footerTree.favorites')}</div>
+                  {favorites.map(page => (
+                    <div
+                      key={`fav:${page.id}`}
+                      className={`mn-ft-row${snap.selectedPageId === page.id ? ' active' : ''}`}
+                      onClick={() => onSelectPage(page.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        setCreateMenu(null)
+                        setTemplateMenu(null)
+                        setContextMenu({ kind: 'page', page, x: e.clientX, y: e.clientY })
+                      }}
+                      title={page.title || t('footerTree.untitled')}
+                    >
+                      <span className={`mn-ft-slot${snap.selectedPageId === page.id ? ' active' : ''}`} aria-hidden="true"><PageGlyph page={page} /></span>
+                      <span className="mn-ft-label">{page.title || t('footerTree.untitled')}</span>
+                      <span className="mn-ft-row-actions">
+                        <button
+                          type="button"
+                          className="mn-ft-add"
+                          title={editorT('sidebar.more')}
+                          aria-label={editorT('sidebar.more')}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            const rect = e.currentTarget.getBoundingClientRect()
+                            setCreateMenu(null)
+                            setTemplateMenu(null)
+                            setContextMenu({ kind: 'page', page, x: rect.left, y: rect.bottom + 4 })
+                          }}
+                        >
+                          ⋯
+                        </button>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="mn-ft-divider" />
+              </>
+            )}
+
             <div className="mn-ft-section">
-              <div className="mn-ft-section-label">{t('footerTree.spaces')}</div>
+              <div className="mn-ft-section-head">
+                <div className="mn-ft-section-label">{t('footerTree.spaces')}</div>
+                <button
+                  type="button"
+                  className="mn-ft-add"
+                  title={editorT('sidebar.newSpace')}
+                  aria-label={editorT('sidebar.newSpace')}
+                  onClick={() => openSpaceModal({ mode: 'create' })}
+                >
+                  +
+                </button>
+              </div>
               {snap.spaces.map((space) => {
                 const isOpen = expandedSpaces.has(space.id)
                 const roots = childrenByKey.get(`${space.id}::__root__`) ?? []
                 const spaceHasActive = Boolean(snap.selectedPageId && pageById.get(snap.selectedPageId)?.spaceId === space.id)
+                const dropInto = dropTarget?.kind === 'space' && dropTarget.id === space.id
                 return (
                   <div key={space.id}>
                     <div
-                      className="mn-ft-row space expandable"
+                      className={`mn-ft-row space expandable${dropInto ? ' drop-into' : ''}`}
                       onClick={() => toggleSpace(space.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        setCreateMenu(null)
+                        setTemplateMenu(null)
+                        setContextMenu({ kind: 'space', space, x: e.clientX, y: e.clientY })
+                      }}
+                      onDragOver={(e) => {
+                        if (!draggedPageId) return
+                        e.preventDefault()
+                        setDropTarget({ kind: 'space', id: space.id })
+                      }}
+                      onDragLeave={() => {
+                        setDropTarget(prev => (prev?.kind === 'space' && prev.id === space.id ? null : prev))
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault()
+                        const sourceId = draggedPageId
+                        setDraggedPageId(null)
+                        setDropTarget(null)
+                        if (sourceId) {
+                          setExpandedSpaces(prev => new Set(prev).add(space.id))
+                          void handleMovePage(sourceId, space.id, null)
+                        }
+                      }}
                       title={space.name}
                     >
                       <span className="mn-ft-slot" aria-hidden="true">
@@ -629,6 +989,21 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
                         >
                           +
                         </button>
+                        <button
+                          type="button"
+                          className="mn-ft-add"
+                          title={editorT('sidebar.more')}
+                          aria-label={editorT('sidebar.more')}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            const rect = e.currentTarget.getBoundingClientRect()
+                            setCreateMenu(null)
+                            setTemplateMenu(null)
+                            setContextMenu({ kind: 'space', space, x: rect.left, y: rect.bottom + 4 })
+                          }}
+                        >
+                          ⋯
+                        </button>
                       </span>
                     </div>
                     {isOpen && (
@@ -640,48 +1015,46 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
                 )
               })}
             </div>
-          )}
-
           </div>
-        <div className="mn-ft-util">
-          <div className="mn-ft-divider" />
-          <div
-            className="mn-ft-row"
-            role="button"
-            tabIndex={0}
-            onClick={onOpenPortability}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                onOpenPortability()
-              }
-            }}
-            title={t('footerTree.portability')}
-          >
-            <span className="mn-ft-slot" aria-hidden="true"><DataIcon /></span>
-            <span className="mn-ft-label">{t('footerTree.portability')}</span>
+          <div className="mn-ft-util">
+            <div className="mn-ft-divider" />
+            <div
+              className="mn-ft-row"
+              role="button"
+              tabIndex={0}
+              onClick={onOpenPortability}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onOpenPortability()
+                }
+              }}
+              title={t('footerTree.portability')}
+            >
+              <span className="mn-ft-slot" aria-hidden="true"><DataIcon /></span>
+              <span className="mn-ft-label">{t('footerTree.portability')}</span>
+            </div>
+            <div
+              className="mn-ft-row"
+              role="button"
+              tabIndex={0}
+              onClick={onOpenTrash}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onOpenTrash()
+                }
+              }}
+              title={t('footerTree.trashBin')}
+            >
+              <span className="mn-ft-slot" aria-hidden="true"><TrashIcon size={14} /></span>
+              <span className="mn-ft-label">{t('footerTree.trashBin')}</span>
+            </div>
           </div>
-          <div
-            className="mn-ft-row"
-            role="button"
-            tabIndex={0}
-            onClick={onOpenTrash}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                onOpenTrash()
-              }
-            }}
-            title={t('footerTree.trashBin')}
-          >
-            <span className="mn-ft-slot" aria-hidden="true"><TrashIcon size={14} /></span>
-            <span className="mn-ft-label">{t('footerTree.trashBin')}</span>
-          </div>
-        </div>
         </>
       )}
 
-      {createMenu && (
+      {createMenu && typeof document !== 'undefined' && createPortal(
         <div
           ref={menuRef}
           className="mn-ft-create-menu"
@@ -705,7 +1078,189 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
             <span aria-hidden="true">📚</span>
             <span>{t('footerTree.newNotesDb')}</span>
           </button>
-        </div>
+        </div>,
+        document.body,
+      )}
+
+      {contextMenu && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={ctxMenuRef}
+          className="mn-popover"
+          style={{
+            left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 220)),
+            top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - 240)),
+          }}
+          onClick={e => e.stopPropagation()}
+        >
+          {contextMenu.kind === 'page' ? (
+            <>
+              <button
+                type="button"
+                className="mn-menu-item"
+                onClick={() => {
+                  const p = contextMenu.page
+                  setContextMenu(null)
+                  setExpandedPages(prev => new Set(prev).add(p.id))
+                  void handleQuickCreate(p.spaceId, p.id)
+                }}
+              >
+                <span className="mn-menu-icon">+</span>
+                <span>{editorT('sidebar.addChild')}</span>
+              </button>
+              <button
+                type="button"
+                className="mn-menu-item"
+                onClick={() => {
+                  const p = contextMenu.page
+                  const { x, y } = contextMenu
+                  setContextMenu(null)
+                  setExpandedPages(prev => new Set(prev).add(p.id))
+                  setTemplateMenu({ spaceId: p.spaceId, parentId: p.id, x, y })
+                }}
+              >
+                <span className="mn-menu-icon">📊</span>
+                <span>{editorT('sidebar.addChildDatabase')}</span>
+              </button>
+              <button
+                type="button"
+                className="mn-menu-item"
+                onClick={() => {
+                  const p = contextMenu.page
+                  setContextMenu(null)
+                  void handleToggleFavorite(p)
+                }}
+              >
+                <span className="mn-menu-icon">{contextMenu.page.isFavorite ? '★' : '☆'}</span>
+                <span>{editorT(contextMenu.page.isFavorite ? 'page.unfavorite' : 'page.favorite')}</span>
+              </button>
+              <button
+                type="button"
+                className="mn-menu-item"
+                onClick={() => {
+                  const p = contextMenu.page
+                  setContextMenu(null)
+                  void handleDuplicatePage(p)
+                }}
+              >
+                <span className="mn-menu-icon">⧉</span>
+                <span>{editorT('page.duplicate')}</span>
+              </button>
+              <div className="mn-menu-sep" />
+              <button
+                type="button"
+                className="mn-menu-item danger"
+                onClick={() => {
+                  const p = contextMenu.page
+                  setContextMenu(null)
+                  void handleTrash(p.id)
+                }}
+              >
+                <span className="mn-menu-icon">🗑️</span>
+                <span>{editorT('page.moveToTrash')}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="mn-menu-item"
+                onClick={() => {
+                  const s = contextMenu.space
+                  setContextMenu(null)
+                  void handleQuickCreate(s.id, null)
+                }}
+              >
+                <span className="mn-menu-icon">+</span>
+                <span>{editorT('sidebar.newPage')}</span>
+              </button>
+              <button
+                type="button"
+                className="mn-menu-item"
+                onClick={() => {
+                  const s = contextMenu.space
+                  const { x, y } = contextMenu
+                  setContextMenu(null)
+                  setExpandedSpaces(prev => new Set(prev).add(s.id))
+                  setTemplateMenu({ spaceId: s.id, parentId: null, x, y })
+                }}
+              >
+                <span className="mn-menu-icon">📊</span>
+                <span>{editorT('sidebar.newDatabase')}</span>
+              </button>
+              <button
+                type="button"
+                className="mn-menu-item"
+                onClick={() => {
+                  const s = contextMenu.space
+                  setContextMenu(null)
+                  openSpaceModal({ mode: 'edit', space: s })
+                }}
+              >
+                <span className="mn-menu-icon">✎</span>
+                <span>{editorT('sidebar.renameSpace')}</span>
+              </button>
+              <div className="mn-menu-sep" />
+              <button
+                type="button"
+                className="mn-menu-item danger"
+                onClick={() => {
+                  const s = contextMenu.space
+                  setContextMenu(null)
+                  if (window.confirm(editorT('sidebar.deleteSpaceConfirm'))) {
+                    void handleDeleteSpace(s)
+                  }
+                }}
+              >
+                <span className="mn-menu-icon">🗑️</span>
+                <span>{editorT('sidebar.deleteSpace')}</span>
+              </button>
+            </>
+          )}
+        </div>,
+        document.body,
+      )}
+
+      {templateMenu && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={tplMenuRef}
+          className="mn-popover"
+          style={{
+            left: Math.max(8, Math.min(templateMenu.x, window.innerWidth - 220)),
+            top: Math.max(8, Math.min(templateMenu.y, window.innerHeight - 200)),
+            width: 205,
+          }}
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="mn-menu-label">{editorT('db.template.title')}</div>
+          {([
+            ['blank', '⊞', 'db.template.blank'],
+            ['tasks', '◫', 'db.template.tasks'],
+            ['notes', '▦', 'db.template.notes'],
+          ] as const).map(([tpl, icon, key]) => (
+            <button
+              key={tpl}
+              type="button"
+              className="mn-menu-item"
+              onClick={() => void handleQuickCreateDatabase(tpl, templateMenu.spaceId, templateMenu.parentId)}
+            >
+              <span className="mn-menu-icon">{icon}</span>
+              <span>{editorT(key)}</span>
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+
+      {spaceModal && typeof document !== 'undefined' && createPortal(
+        <SpaceModal
+          t={editorT}
+          mode={spaceModal.mode}
+          initial={spaceModal.space}
+          workspaces={snap.workspaces}
+          onClose={() => setSpaceModal(null)}
+          onSubmit={(data) => void handleSpaceSubmit(data)}
+        />,
+        document.body,
       )}
     </div>
   )

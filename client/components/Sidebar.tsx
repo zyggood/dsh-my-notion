@@ -327,9 +327,27 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                 className={`mn-tree-row${selectedPageId === fav.id ? ' selected' : ''}`}
                 style={{ paddingLeft: 10 }}
                 onClick={() => onSelectPage(fav.id)}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  setContextMenu({ kind: 'page', page: fav, x: e.clientX, y: e.clientY })
+                }}
               >
                 <span style={{ flexShrink: 0, fontSize: 13 }}>{pageIcon(fav)}</span>
                 <span className="mn-tree-label">{fav.title || t('page.untitled')}</span>
+                <div className="mn-row-actions">
+                  <button
+                    type="button"
+                    className="mn-icon-btn sm"
+                    title={t('sidebar.more')}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      setContextMenu({ kind: 'page', page: fav, x: rect.left, y: rect.bottom + 4 })
+                    }}
+                  >
+                    ⋯
+                  </button>
+                </div>
               </div>
             ))}
           </div>

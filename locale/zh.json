@@ -552,6 +552,6 @@
     "settings.sidebarMode.keepTitle": "保留工作区（默认）",
     "settings.sidebarMode.keepDesc": "保持现状：工作区继续显示，My Notion 目录树位于左下角可折叠区。",
     "settings.sidebarMode.replaceTitle": "用 My Notion 目录树替换工作区",
-    "settings.sidebarMode.replaceDesc": "切换到 My Notion 时彻底隐藏工作区，由 My Notion 目录树自动展开并撑满左侧栏；切回对话后立即恢复工作区。"
+    "settings.sidebarMode.replaceDesc": "切换到 My Notion 时隐藏工作区并全高显示 My Notion 目录树；切回对话后隐藏目录树，仅显示工作区。"
   }
 }

@@ -588,4 +588,30 @@ export const LAYOUT_STYLES = `
   color: var(--dsw-alias-label-tertiary, #a1a7b3);
 }
 
+/* ---- Footer Tree Parity Additions ------------------------------------- */
+
+.mn-ft-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 6px 2px var(--dsh-sidebar-row-padding, 12px);
+}
+
+.mn-ft-section-head .mn-ft-section-label {
+  padding: 0;
+}
+
+.mn-ft-row.drop-before {
+  box-shadow: inset 0 2px 0 0 var(--mn-accent);
+}
+
+.mn-ft-row.drop-after {
+  box-shadow: inset 0 -2px 0 0 var(--mn-accent);
+}
+
+.mn-ft-row.drop-into {
+  background: var(--mn-accent-soft);
+  outline: 1px dashed var(--mn-accent);
+}
+
 `

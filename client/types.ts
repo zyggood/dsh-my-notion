@@ -156,6 +156,7 @@ export interface EditorWorkspaceProps {
   onClearPendingAction?: () => void
   onTreeSync?: (snapshot: FooterTreeSnapshot) => void
   subscribeExternalTrash?: (listener: (trashedIds: readonly string[]) => void) => () => void
+  subscribeExternalMutate?: (listener: () => void) => () => void
   hostCtx?: unknown
 }
 
@@ -207,6 +208,7 @@ export interface SidebarModeStore {
 export interface FooterTreeProps {
   wide?: boolean
   t: TFn
+  editorT: TFn
   sidebarMode: SidebarModeStore
   expanded: boolean
   onExpandedChange: (next: boolean) => void
@@ -222,6 +224,7 @@ export interface FooterTreeProps {
   onOpenPortability: () => void
   onOpenTrash: () => void
   onPagesTrashed?: (trashedIds: readonly string[]) => void
+  onTreeMutated?: () => void
 }
 
 export interface EditorChunkModule {

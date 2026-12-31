@@ -487,6 +487,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     onClearPendingAction,
     onTreeSync,
     subscribeExternalTrash,
+    subscribeExternalMutate,
     hostCtx,
   } = props
 
@@ -880,6 +881,47 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       if (trashOpen) void refreshTrash()
     })
   }, [subscribeExternalTrash, selectedPageId, activeSpaceId, findLatestPageInSpace, openPage, peekState, closePeek, refreshDatabases, trashOpen, refreshTrash])
+
+  // Keep Workspace synced when spaces or pages are created/edited/moved/deleted from the left sidebar footer tree.
+  useEffect(() => {
+    if (!subscribeExternalMutate) return
+    return subscribeExternalMutate(() => {
+      void (async () => {
+        try {
+          const data = await notionApi.bootstrap()
+          setSpaces(data.spaces)
+          setPages(data.pages)
+          setWorkspaces(data.workspaces)
+          setActiveHints(data.activeWorkspaceHints)
+          void refreshDatabases()
+
+          const currentId = selectedPageId
+          if (currentId) {
+            const freshMeta = data.pages.find(p => p.id === currentId && !p.isTrashed)
+            if (!freshMeta) {
+              const fallback = (activeSpaceId ? findLatestPageInSpace(data.pages, activeSpaceId) : null)
+                ?? data.pages.find(p => !p.isTrashed)
+                ?? null
+              if (fallback) {
+                await openPage(fallback.id)
+              } else {
+                setSelectedPageId(null)
+                setCurrentBundle(null)
+                setActiveSpaceId(data.spaces[0]?.id ?? null)
+              }
+            } else {
+              setCurrentBundle(prev => (prev && prev.page.id === freshMeta.id ? { ...prev, page: { ...prev.page, ...freshMeta } } : prev))
+              setActiveSpaceId(prev => (prev === freshMeta.spaceId ? prev : freshMeta.spaceId))
+            }
+          } else if (activeSpaceId && !data.spaces.some(s => s.id === activeSpaceId)) {
+            setActiveSpaceId(data.spaces[0]?.id ?? null)
+          }
+        } catch {
+          // Ignore background sync errors.
+        }
+      })()
+    })
+  }, [subscribeExternalMutate, selectedPageId, activeSpaceId, findLatestPageInSpace, openPage, refreshDatabases])
 
   const handleOpenTrash = useCallback(() => {
     setDrawerOpen(false)
@@ -1639,11 +1681,16 @@ function PluginSettingsStyled(props: Parameters<typeof PluginSettings>[0]): JSX.
   return <PluginSettings {...props} />
 }
 
+function SidebarFooterTreeStyled(props: Parameters<typeof SidebarFooterTree>[0]): JSX.Element | null {
+  ensureEditorStyles()
+  return <SidebarFooterTree {...props} />
+}
+
 export {
   Workspace,
   QuickSwitcherStyled as QuickSwitcher,
   PluginSettingsStyled as PluginSettings,
-  SidebarFooterTree,
+  SidebarFooterTreeStyled as SidebarFooterTree,
   registerFullLocales,
   mentionSourceImpl as mentionSource,
 }

@@ -209,6 +209,7 @@ function LazyWorkspaceHost(props: {
   onClearPendingAction: () => void
   onTreeSync: (snapshot: FooterTreeSnapshot) => void
   subscribeExternalTrash: (listener: (trashedIds: readonly string[]) => void) => () => void
+  subscribeExternalMutate: (listener: () => void) => () => void
   hostCtx: ClientContext
 }): JSX.Element {
   const {
@@ -224,6 +225,7 @@ function LazyWorkspaceHost(props: {
     onClearPendingAction,
     onTreeSync,
     subscribeExternalTrash,
+    subscribeExternalMutate,
     hostCtx,
   } = props
   const { chunk, editorT, error, load } = useEditorChunk(ensureLocales, true)
@@ -262,6 +264,7 @@ function LazyWorkspaceHost(props: {
       onClearPendingAction={onClearPendingAction}
       onTreeSync={onTreeSync}
       subscribeExternalTrash={subscribeExternalTrash}
+      subscribeExternalMutate={subscribeExternalMutate}
       hostCtx={hostCtx}
     />
   )
@@ -339,11 +342,12 @@ function LazyFooterTree(p: {
   onOpenPortability: () => void
   onOpenTrash: () => void
   onPagesTrashed: (ids: readonly string[]) => void
+  onTreeMutated: () => void
 }): JSX.Element | null {
   const {
     wide = true, t, ensureLocales, sidebarMode, getPanelActive, subscribePanelActive,
     getTreeSync, subscribeTreeSync, onSelectPage, onOpenSearch, onOpenPanel,
-    onOpenPortability, onOpenTrash, onPagesTrashed,
+    onOpenPortability, onOpenTrash, onPagesTrashed, onTreeMutated,
   } = p
   const [expanded, setExpanded] = useState(false)
   const [activated, setActivated] = useState(() => Boolean(getLoadedEditorChunk()))
@@ -355,23 +359,25 @@ function LazyFooterTree(p: {
   useEffect(() => subscribePanelActive(() => setPanelActive(getPanelActive())), [subscribePanelActive, getPanelActive])
 
   const isReplace = mode === 'replace'
+  const hiddenInReplace = isReplace && !panelActive
   const replacing = panelActive && isReplace
   const effectiveExpanded = replacing || expanded
-  const needChunk = activated || effectiveExpanded || Boolean(pendingCreatePos)
+  const needChunk = !hiddenInReplace && (activated || effectiveExpanded || Boolean(pendingCreatePos))
 
   useEffect(() => {
     if (needChunk && !activated) setActivated(true)
   }, [needChunk, activated])
 
-  const { chunk } = useEditorChunk(ensureLocales, needChunk)
+  const { chunk, editorT } = useEditorChunk(ensureLocales, needChunk)
 
-  if (!wide) return null
-  if (chunk) {
+  if (!wide || hiddenInReplace) return null
+  if (chunk && editorT) {
     const Tree = chunk.SidebarFooterTree
     return (
       <Tree
         wide={wide}
         t={t}
+        editorT={editorT}
         sidebarMode={sidebarMode}
         expanded={expanded}
         onExpandedChange={setExpanded}
@@ -387,6 +393,7 @@ function LazyFooterTree(p: {
         onOpenPortability={onOpenPortability}
         onOpenTrash={onOpenTrash}
         onPagesTrashed={onPagesTrashed}
+        onTreeMutated={onTreeMutated}
       />
     )
   }
@@ -506,6 +513,7 @@ function apply(ctx: ClientContext): void {
   const pendingListeners = new Set<() => void>()
   const workspaceIntentListeners = new Set<() => void>()
   const externalTrashListeners = new Set<(trashedIds: readonly string[]) => void>()
+  const externalMutateListeners = new Set<() => void>()
   const panelActiveListeners = new Set<() => void>()
 
   const getPanelActive = () => isPanelActive(ctx.layout, panelMountedCount > 0)
@@ -530,6 +538,13 @@ function apply(ctx: ClientContext): void {
   }
   const notifyExternalTrash = (trashedIds: readonly string[]) => {
     for (const fn of externalTrashListeners) fn(trashedIds)
+  }
+  const subscribeExternalMutate = (listener: () => void) => {
+    externalMutateListeners.add(listener)
+    return () => { externalMutateListeners.delete(listener) }
+  }
+  const notifyExternalMutate = () => {
+    for (const fn of externalMutateListeners) fn()
   }
 
   const setPendingPage = (pageId: string) => {
@@ -672,6 +687,7 @@ function apply(ctx: ClientContext): void {
           onClearPendingAction={clearPendingAction}
           onTreeSync={publishTreeSync}
           subscribeExternalTrash={subscribeExternalTrash}
+          subscribeExternalMutate={subscribeExternalMutate}
           hostCtx={ctx}
         />
       </PanelErrorBoundary>
@@ -749,6 +765,7 @@ function apply(ctx: ClientContext): void {
         onOpenPortability={() => requestAction('portability')}
         onOpenTrash={() => requestAction('trash')}
         onPagesTrashed={notifyExternalTrash}
+        onTreeMutated={notifyExternalMutate}
       />
     ),
   )) as () => void, 'mn:ft')

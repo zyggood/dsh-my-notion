@@ -552,6 +552,6 @@
     "settings.sidebarMode.keepTitle": "Keep Workspaces (Default)",
     "settings.sidebarMode.keepDesc": "Keep DSH Workspaces visible in the sidebar while My Notion stays collapsible at the bottom.",
     "settings.sidebarMode.replaceTitle": "Replace Workspaces with My Notion tree",
-    "settings.sidebarMode.replaceDesc": "Hide DSH Workspaces while viewing My Notion and expand the My Notion page tree to fill the sidebar. Restores Workspaces automatically when returning to Chat."
+    "settings.sidebarMode.replaceDesc": "Hide DSH Workspaces and show a full-height My Notion tree while in My Notion; hide the My Notion tree and show only Workspaces when returning to Chat."
   }
 }
