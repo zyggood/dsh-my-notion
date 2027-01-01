@@ -89,12 +89,31 @@ test('chart view & conditionalRules normalization', () => {
   assert.equal(VALID_VIEW_TYPES.has('chart'), true)
   const cfg = normalizeViewConfig({
     chartConfig: { chartType: 'donut', xPropertyId: 'p1', yAggregation: 'sum', yPropertyId: 'p2' },
-    conditionalRules: [{ id: 'r1', propertyId: 'p1', op: 'eq', value: 'Done', color: 'green' }],
+    conditionalRules: [
+      { id: 'r1', propertyId: 'p1', op: 'eq', value: 'Done', color: 'green' },
+      {
+        id: 'r2',
+        combinator: 'or',
+        conditions: [
+          { propertyId: 'p1', op: 'eq', value: 'High' },
+          { propertyId: 'p2', op: 'gt', value: '100' },
+        ],
+        color: 'red',
+      },
+    ],
   }, {})
   assert.equal(cfg.chartConfig.chartType, 'donut')
   assert.equal(cfg.chartConfig.yAggregation, 'sum')
-  assert.equal(cfg.conditionalRules.length, 1)
+  assert.equal(cfg.conditionalRules.length, 2)
+  // Legacy single-condition rule stays backward compatible and populates conditions[].
   assert.equal(cfg.conditionalRules[0].color, 'green')
+  assert.equal(cfg.conditionalRules[0].combinator, 'and')
+  assert.equal(cfg.conditionalRules[0].conditions.length, 1)
+  // Multi-condition rule preserves combinator and mirrors first condition.
+  assert.equal(cfg.conditionalRules[1].combinator, 'or')
+  assert.equal(cfg.conditionalRules[1].conditions.length, 2)
+  assert.equal(cfg.conditionalRules[1].propertyId, 'p1')
+  assert.equal(cfg.conditionalRules[1].color, 'red')
 })
 
 test('graph: returns nodes and page_link edges', () => {

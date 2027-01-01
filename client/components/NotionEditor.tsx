@@ -1304,21 +1304,6 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         )}
 
         <div className={`mn-page-container${isFullWidth ? ' full-width' : ''}`}>
-          {isLocked && (
-            <div className="mn-locked-banner">
-              <span>🔒 {t('page.lockedBanner')}</span>
-              <button
-                type="button"
-                className="mn-btn"
-                onClick={() => {
-                  setIsLocked(false)
-                  scheduleSave({ isLocked: false }, true)
-                }}
-              >
-                {t('page.unlock')}
-              </button>
-            </div>
-          )}
           {/* Page Header */}
           <EditorPageHeader
             t={t}
@@ -1523,7 +1508,18 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         <footer className="mn-editor-statusbar" aria-live="polite">
           <div className="mn-statusbar-left">
             {isLocked && (
-              <span className="mn-statusbar-pill">🔒 {t('page.lock')}</span>
+              <button
+                type="button"
+                className="mn-statusbar-pill"
+                title={t('page.unlock')}
+                onClick={() => {
+                  setIsLocked(false)
+                  scheduleSave({ isLocked: false }, true)
+                  onToast(t('page.unlockedToast'))
+                }}
+              >
+                🔒 {t('page.lockedToast')} · {t('page.unlock')}
+              </button>
             )}
           </div>
           <div className="mn-word-stats">

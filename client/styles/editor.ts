@@ -1125,11 +1125,19 @@ export const EDITOR_BODY_STYLES = `
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 7px;
+  padding: 1px 8px;
+  border: 0;
   border-radius: 999px;
+  font: inherit;
   font-size: 11px;
   background: color-mix(in srgb, var(--mn-accent, #4f46e5) 10%, transparent);
   color: var(--dsw-alias-label-secondary, #475569);
+  cursor: pointer;
+}
+
+.mn-statusbar-pill:hover {
+  background: color-mix(in srgb, var(--mn-accent, #4f46e5) 18%, transparent);
+  color: var(--dsw-alias-label-primary, #1f2329);
 }
 
 .mn-word-stats {

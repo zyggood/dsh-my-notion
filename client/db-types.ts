@@ -151,11 +151,19 @@ export interface ChartConfig {
 
 export type ConditionalRuleColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'gray'
 
+export interface ConditionalCondition {
+  propertyId: string
+  op: FilterOp
+  value?: unknown
+}
+
 export interface ConditionalRule {
   id: string
   propertyId: string
   op: FilterOp
   value?: unknown
+  combinator?: 'and' | 'or'
+  conditions?: ConditionalCondition[]
   color: ConditionalRuleColor
 }
 

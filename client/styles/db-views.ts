@@ -1006,6 +1006,95 @@ export const DB_VIEWS_STYLES = `
 .mn-db-row-tint-purple { background: rgba(139, 92, 246, 0.09); }
 .mn-db-row-tint-gray { background: rgba(100, 116, 139, 0.1); }
 
+.mn-db-color-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.14));
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.mn-db-color-btn:hover {
+  border-color: var(--mn-accent, #4f46e5);
+}
+.mn-db-color-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.mn-db-color-menu {
+  position: absolute;
+  left: 0;
+  top: 28px;
+  z-index: 30;
+  width: 116px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.14));
+  background: var(--dsw-alias-bg-base, #ffffff);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mn-db-color-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.mn-db-color-option:hover {
+  background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.06));
+}
+
+.mn-db-logic-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.16));
+  background: var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.05));
+  flex-shrink: 0;
+}
+.mn-db-logic-btn {
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, #64748b);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.mn-db-logic-btn:hover:not(.active) {
+  color: var(--dsw-alias-label-primary, #1f2329);
+  background: rgba(15, 23, 42, 0.06);
+}
+.mn-db-logic-btn.active {
+  background: var(--mn-accent, #4f46e5);
+  color: #ffffff;
+  font-weight: 600;
+}
+
 .mn-db-chart {
   flex: 1;
   min-height: 0;

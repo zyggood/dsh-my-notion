@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { computeColumnAggregation, VALID_AGGREGATIONS } from '../../shared/db-aggregations.js'
 import type {
   ColumnAggregation,
+  ConditionalCondition,
   ConditionalRule,
   DatabaseRow,
   DatabaseSchema,
@@ -85,15 +86,15 @@ export interface DatabaseTableProps {
   t?: TFn
 }
 
-function evalRule(row: DatabaseRow, rule: ConditionalRule, propMap: Map<string, PropertyDefinition>): boolean {
-  const prop = propMap.get(rule.propertyId)
+function evalCondition(row: DatabaseRow, cond: ConditionalCondition, propMap: Map<string, PropertyDefinition>): boolean {
+  const prop = propMap.get(cond.propertyId)
   if (!prop) return false
-  const raw = prop.type === 'title' ? row.title : row.properties[rule.propertyId]
+  const raw = prop.type === 'title' ? row.title : row.properties[cond.propertyId]
   const isEmpty = raw === null || raw === undefined || raw === '' || (Array.isArray(raw) && raw.length === 0)
-  if (rule.op === 'is_empty') return isEmpty
-  if (rule.op === 'is_not_empty') return !isEmpty
-  const target = rule.value
-  switch (rule.op) {
+  if (cond.op === 'is_empty') return isEmpty
+  if (cond.op === 'is_not_empty') return !isEmpty
+  const target = cond.value
+  switch (cond.op) {
     case 'eq':
       return String(raw ?? '').toLowerCase() === String(target ?? '').toLowerCase()
     case 'neq':
@@ -117,6 +118,15 @@ function evalRule(row: DatabaseRow, rule: ConditionalRule, propMap: Map<string, 
     default:
       return false
   }
+}
+
+function evalRule(row: DatabaseRow, rule: ConditionalRule, propMap: Map<string, PropertyDefinition>): boolean {
+  const conds = Array.isArray(rule.conditions) && rule.conditions.length > 0
+    ? rule.conditions
+    : [{ propertyId: rule.propertyId, op: rule.op, value: rule.value }]
+  return rule.combinator === 'or'
+    ? conds.some(c => evalCondition(row, c, propMap))
+    : conds.every(c => evalCondition(row, c, propMap))
 }
 
 export function DatabaseTable({

@@ -8,6 +8,7 @@ import { notionApi } from '../api'
 import { getCachedAiStatus, type AiStatusResult } from '../api'
 import { dbApi } from '../db-api'
 import type {
+  ConditionalCondition,
   ConditionalRule,
   ConditionalRuleColor,
   DatabaseListItem,
@@ -40,6 +41,16 @@ const VIEW_TYPE_META: Record<DatabaseViewType, { icon: string; label: string }> 
   calendar: { icon: '📅', label: 'Calendar' },
   chart: { icon: '◔', label: 'Chart' },
 }
+
+const RULE_COLOR_META: ReadonlyArray<{ id: ConditionalRuleColor; dot: string; tint: string; label: string }> = [
+  { id: 'red', dot: '#ef4444', tint: 'rgba(239, 68, 68, 0.14)', label: 'Red' },
+  { id: 'orange', dot: '#f97316', tint: 'rgba(249, 115, 22, 0.14)', label: 'Orange' },
+  { id: 'yellow', dot: '#eab308', tint: 'rgba(234, 179, 8, 0.18)', label: 'Yellow' },
+  { id: 'green', dot: '#10b981', tint: 'rgba(16, 185, 129, 0.14)', label: 'Green' },
+  { id: 'blue', dot: '#3b82f6', tint: 'rgba(59, 130, 246, 0.14)', label: 'Blue' },
+  { id: 'purple', dot: '#8b5cf6', tint: 'rgba(139, 92, 246, 0.14)', label: 'Purple' },
+  { id: 'gray', dot: '#64748b', tint: 'rgba(100, 116, 139, 0.16)', label: 'Gray' },
+]
 
 export interface DatabaseToolbarProps {
   schema: DatabaseSchema
@@ -89,6 +100,7 @@ export function DatabaseToolbar({
   const tplBtnRef = useRef<HTMLButtonElement | null>(null)
 
   const [openMenu, setOpenMenu] = useState<'addView' | 'filter' | 'sort' | 'highlight' | 'props' | 'templates' | null>(null)
+  const [highlightColorRuleId, setHighlightColorRuleId] = useState<string | null>(null)
   const [rowTemplates, setRowTemplates] = useState<TemplateItem[]>([])
   const [viewMenuTarget, setViewMenuTarget] = useState<{ view: DatabaseViewSpec; el: HTMLElement } | null>(null)
   const [renamingViewId, setRenamingViewId] = useState<string | null>(null)
@@ -589,7 +601,10 @@ export function DatabaseToolbar({
           anchorEl={addViewBtnRef.current}
           minWidth={170}
           maxWidth={220}
-          onClose={() => setOpenMenu(null)}
+          onClose={() => {
+            setHighlightColorRuleId(null)
+            setOpenMenu(null)
+          }}
         >
           <div className="mn-db-menu-label">{tx('db.toolbar.addView', 'Add view')}</div>
           {(['table', 'board', 'gallery', 'list', 'calendar', 'chart'] as DatabaseViewType[]).map((vt) => (
@@ -617,7 +632,10 @@ export function DatabaseToolbar({
           sortedProps={sortedProps}
           queryableProps={queryableProps}
           onUpdateViewConfig={onUpdateViewConfig}
-          onClose={() => setOpenMenu(null)}
+          onClose={() => {
+            setHighlightColorRuleId(null)
+            setOpenMenu(null)
+          }}
           t={t}
         />
       )}
@@ -626,97 +644,283 @@ export function DatabaseToolbar({
       {openMenu === 'highlight' && (
         <FloatingPopover
           anchorEl={highlightBtnRef.current}
-          minWidth={290}
-          maxWidth={370}
-          onClose={() => setOpenMenu(null)}
+          minWidth={310}
+          maxWidth={390}
+          onClose={() => {
+            setHighlightColorRuleId(null)
+            setOpenMenu(null)
+          }}
         >
           <div className="mn-db-menu-label">{tx('db.toolbar.highlight', 'Highlight rules')}</div>
+          <div style={{ padding: '0 4px 6px', fontSize: 11, opacity: 0.65 }}>
+            {tx('db.highlight.priorityHint', 'Evaluated top-to-bottom; first matching rule wins.')}
+          </div>
           {(config.conditionalRules ?? []).length === 0 && (
             <div style={{ padding: '6px 8px', fontSize: 12, opacity: 0.65 }}>
               {tx('db.highlight.empty', 'No highlight rules yet.')}
             </div>
           )}
-          {(config.conditionalRules ?? []).map(rule => (
-            <div key={rule.id} style={{ display: 'flex', gap: 4, alignItems: 'center', marginBottom: 6, width: '100%', boxSizing: 'border-box' }}>
-              <select
-                className="mn-db-select"
-                style={{ width: 84, minWidth: 0, flexShrink: 1 }}
-                value={rule.propertyId}
-                onChange={e => {
-                  const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, propertyId: e.target.value } : r))
-                  onUpdateViewConfig({ conditionalRules: next })
+          {(config.conditionalRules ?? []).map((rule, ruleIdx, allRules) => {
+            const conds: ConditionalCondition[] = Array.isArray(rule.conditions) && rule.conditions.length > 0
+              ? rule.conditions
+              : [{ propertyId: rule.propertyId, op: rule.op, ...(rule.value !== undefined ? { value: rule.value } : {}) }]
+            const combinator = rule.combinator === 'or' ? 'or' : 'and'
+
+            const updateRuleConds = (nextConds: ConditionalCondition[]) => {
+              const first = nextConds[0]
+              const next = allRules.map(r => (r.id === rule.id
+                ? {
+                    ...r,
+                    propertyId: first.propertyId,
+                    op: first.op,
+                    value: first.value,
+                    conditions: nextConds,
+                  }
+                : r))
+              onUpdateViewConfig({ conditionalRules: next })
+            }
+
+            const moveRule = (delta: -1 | 1) => {
+              const target = ruleIdx + delta
+              if (target < 0 || target >= allRules.length) return
+              const next = [...allRules]
+              const [item] = next.splice(ruleIdx, 1)
+              next.splice(target, 0, item)
+              onUpdateViewConfig({ conditionalRules: next })
+            }
+
+            return (
+              <div
+                key={rule.id}
+                style={{
+                  border: '1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.1))',
+                  borderRadius: 8,
+                  padding: 7,
+                  marginBottom: 7,
+                  background: 'var(--dsw-alias-bg-layer-1, rgba(0, 0, 0, 0.02))',
                 }}
               >
-                {sortedProps.map(p => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
-              <select
-                className="mn-db-select"
-                style={{ width: 52, minWidth: 0, flexShrink: 0 }}
-                value={rule.op}
-                onChange={e => {
-                  const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, op: e.target.value as FilterOp } : r))
-                  onUpdateViewConfig({ conditionalRules: next })
-                }}
-              >
-                <option value="eq">=</option>
-                <option value="neq">≠</option>
-                <option value="contains">~</option>
-                <option value="gt">&gt;</option>
-                <option value="lt">&lt;</option>
-                <option value="is_empty">∅</option>
-                <option value="is_not_empty">≠∅</option>
-              </select>
-              {rule.op !== 'is_empty' && rule.op !== 'is_not_empty' && (
-                <input
-                  type="text"
-                  className="mn-db-input"
-                  style={{ flex: 1, minWidth: 48 }}
-                  value={String(rule.value ?? '')}
-                  onChange={e => {
-                    const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, value: e.target.value } : r))
-                    onUpdateViewConfig({ conditionalRules: next })
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                  <span style={{ fontSize: 11, fontWeight: 600, opacity: 0.65, minWidth: 20 }}>#{ruleIdx + 1}</span>
+                  {(() => {
+                    const activeColor = RULE_COLOR_META.find(c => c.id === rule.color) ?? RULE_COLOR_META[2]
+                    const menuOpen = highlightColorRuleId === rule.id
+                    return (
+                      <div style={{ position: 'relative', flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="mn-db-color-btn"
+                          style={{ background: activeColor.tint }}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setHighlightColorRuleId(prev => (prev === rule.id ? null : rule.id))
+                          }}
+                        >
+                          <span className="mn-db-color-dot" style={{ background: activeColor.dot }} />
+                          <span>{tx(`db.color.${activeColor.id}`, activeColor.label)}</span>
+                          <span style={{ fontSize: 9, opacity: 0.65 }}>▾</span>
+                        </button>
+                        {menuOpen && (
+                          <div className="mn-db-color-menu" onMouseDown={e => e.stopPropagation()}>
+                            {RULE_COLOR_META.map(c => (
+                              <button
+                                key={c.id}
+                                type="button"
+                                className={`mn-db-color-option${rule.color === c.id ? ' active' : ''}`}
+                                style={rule.color === c.id ? { background: c.tint } : undefined}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  const next = allRules.map(r => (r.id === rule.id ? { ...r, color: c.id } : r))
+                                  onUpdateViewConfig({ conditionalRules: next })
+                                  setHighlightColorRuleId(null)
+                                }}
+                              >
+                                <span className="mn-db-color-dot" style={{ background: c.dot }} />
+                                <span style={{ flex: 1, textAlign: 'left' }}>{tx(`db.color.${c.id}`, c.label)}</span>
+                                {rule.color === c.id && <span style={{ fontSize: 11, fontWeight: 700 }}>✓</span>}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()}
+                  {conds.length > 1 && (
+                    <div
+                      className="mn-db-logic-seg"
+                      role="group"
+                      aria-label={tx('db.highlight.toggleLogic', 'Switch AND / OR')}
+                      title={tx('db.highlight.toggleLogic', 'Switch AND / OR')}
+                    >
+                      <button
+                        type="button"
+                        className={`mn-db-logic-btn${combinator === 'and' ? ' active' : ''}`}
+                        onClick={() => {
+                          if (combinator === 'and') return
+                          const next = allRules.map(r => (r.id === rule.id ? { ...r, combinator: 'and' as const } : r))
+                          onUpdateViewConfig({ conditionalRules: next })
+                        }}
+                      >
+                        {tx('db.toolbar.and', 'AND')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`mn-db-logic-btn${combinator === 'or' ? ' active' : ''}`}
+                        onClick={() => {
+                          if (combinator === 'or') return
+                          const next = allRules.map(r => (r.id === rule.id ? { ...r, combinator: 'or' as const } : r))
+                          onUpdateViewConfig({ conditionalRules: next })
+                        }}
+                      >
+                        {tx('db.toolbar.or', 'OR')}
+                      </button>
+                    </div>
+                  )}
+                  <div style={{ flex: 1 }} />
+                  <button
+                    type="button"
+                    className="mn-db-btn sm icon"
+                    disabled={ruleIdx === 0}
+                    title={tx('db.toolbar.moveUp', 'Move up')}
+                    onClick={() => moveRule(-1)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-db-btn sm icon"
+                    disabled={ruleIdx === allRules.length - 1}
+                    title={tx('db.toolbar.moveDown', 'Move down')}
+                    onClick={() => moveRule(1)}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-db-btn sm icon"
+                    title={tx('db.toolbar.removeRule', 'Remove rule')}
+                    onClick={() => {
+                      const next = allRules.filter(r => r.id !== rule.id)
+                      onUpdateViewConfig({ conditionalRules: next })
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {conds.map((cond, condIdx) => {
+                  const condProp = sortedProps.find(p => p.id === cond.propertyId)
+                  const hasOptions = Boolean(condProp && (condProp.type === 'select' || condProp.type === 'status') && condProp.options?.length)
+                  return (
+                    <div key={`${rule.id}-c${condIdx}`} style={{ display: 'flex', gap: 4, alignItems: 'center', marginBottom: 4 }}>
+                      <select
+                        className="mn-db-select"
+                        style={{ width: 88, minWidth: 0, flexShrink: 1 }}
+                        value={cond.propertyId}
+                        onChange={e => {
+                          const nextPropId = e.target.value
+                          const nextProp = sortedProps.find(p => p.id === nextPropId)
+                          const defaultVal = nextProp && (nextProp.type === 'select' || nextProp.type === 'status')
+                            ? (nextProp.options?.[0]?.id ?? '')
+                            : ''
+                          updateRuleConds(conds.map((c, i) => (i === condIdx ? { ...c, propertyId: nextPropId, value: defaultVal } : c)))
+                        }}
+                      >
+                        {sortedProps.map(p => (
+                          <option key={p.id} value={p.id}>{p.name}</option>
+                        ))}
+                      </select>
+                      <select
+                        className="mn-db-select"
+                        style={{ width: 52, minWidth: 0, flexShrink: 0 }}
+                        value={cond.op}
+                        onChange={e => {
+                          updateRuleConds(conds.map((c, i) => (i === condIdx ? { ...c, op: e.target.value as FilterOp } : c)))
+                        }}
+                      >
+                        <option value="eq">=</option>
+                        <option value="neq">≠</option>
+                        <option value="contains">~</option>
+                        <option value="gt">&gt;</option>
+                        <option value="lt">&lt;</option>
+                        <option value="is_empty">∅</option>
+                        <option value="is_not_empty">≠∅</option>
+                      </select>
+                      {cond.op !== 'is_empty' && cond.op !== 'is_not_empty' && (
+                        hasOptions ? (
+                          <select
+                            className="mn-db-select"
+                            style={{ flex: 1, minWidth: 54 }}
+                            value={String(cond.value ?? '')}
+                            onChange={e => {
+                              updateRuleConds(conds.map((c, i) => (i === condIdx ? { ...c, value: e.target.value } : c)))
+                            }}
+                          >
+                            <option value="">{tx('db.toolbar.selectOption', 'Select…')}</option>
+                            {condProp!.options!.map(opt => (
+                              <option key={opt.id} value={opt.id}>{opt.label}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            className="mn-db-input"
+                            style={{ flex: 1, minWidth: 48 }}
+                            value={String(cond.value ?? '')}
+                            onChange={e => {
+                              updateRuleConds(conds.map((c, i) => (i === condIdx ? { ...c, value: e.target.value } : c)))
+                            }}
+                          />
+                        )
+                      )}
+                      {conds.length > 1 && (
+                        <button
+                          type="button"
+                          className="mn-db-btn sm icon"
+                          style={{ flexShrink: 0 }}
+                          onClick={() => updateRuleConds(conds.filter((_, i) => i !== condIdx))}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+
+                <button
+                  type="button"
+                  className="mn-db-btn sm"
+                  style={{ fontSize: 11, height: 22, padding: '0 7px', marginTop: 2 }}
+                  onClick={() => {
+                    const firstProp = sortedProps[0]
+                    if (!firstProp) return
+                    const val = (firstProp.type === 'select' || firstProp.type === 'status')
+                      ? (firstProp.options?.[0]?.id ?? '')
+                      : ''
+                    updateRuleConds([...conds, { propertyId: firstProp.id, op: 'eq', value: val }])
                   }}
-                />
-              )}
-              <select
-                className="mn-db-select"
-                style={{ width: 68, minWidth: 0, flexShrink: 0 }}
-                value={rule.color}
-                onChange={e => {
-                  const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, color: e.target.value as ConditionalRuleColor } : r))
-                  onUpdateViewConfig({ conditionalRules: next })
-                }}
-              >
-                {(['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'] as ConditionalRuleColor[]).map(c => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                className="mn-db-btn sm icon"
-                style={{ flexShrink: 0 }}
-                onClick={() => {
-                  const next = (config.conditionalRules ?? []).filter(r => r.id !== rule.id)
-                  onUpdateViewConfig({ conditionalRules: next })
-                }}
-              >
-                ✕
-              </button>
-            </div>
-          ))}
+                >
+                  {tx('db.highlight.addCondition', '+ Add condition')}
+                </button>
+              </div>
+            )
+          })}
           <button
             type="button"
             className="mn-db-menu-item"
             onClick={() => {
               const firstProp = sortedProps[0]
               if (!firstProp) return
+              const val = (firstProp.type === 'select' || firstProp.type === 'status')
+                ? (firstProp.options?.[0]?.id ?? '')
+                : ''
               const rule: ConditionalRule = {
                 id: generateId('cnd'),
                 propertyId: firstProp.id,
                 op: 'eq',
-                value: '',
+                value: val,
+                combinator: 'and',
+                conditions: [{ propertyId: firstProp.id, op: 'eq', value: val }],
                 color: 'yellow',
               }
               onUpdateViewConfig({ conditionalRules: [...(config.conditionalRules ?? []), rule] })
@@ -733,7 +937,10 @@ export function DatabaseToolbar({
           anchorEl={tplBtnRef.current}
           minWidth={210}
           maxWidth={280}
-          onClose={() => setOpenMenu(null)}
+          onClose={() => {
+            setHighlightColorRuleId(null)
+            setOpenMenu(null)
+          }}
         >
           <div className="mn-db-menu-label">{tx('tpl.rowTemplates', 'Row templates')}</div>
           {rowTemplates.length === 0 ? (
@@ -779,7 +986,10 @@ export function DatabaseToolbar({
           sortedProps={sortedProps}
           queryableProps={queryableProps}
           onUpdateViewConfig={onUpdateViewConfig}
-          onClose={() => setOpenMenu(null)}
+          onClose={() => {
+            setHighlightColorRuleId(null)
+            setOpenMenu(null)
+          }}
           t={t}
         />
       )}
