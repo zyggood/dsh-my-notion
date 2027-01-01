@@ -73,6 +73,7 @@ interface EditorPageHeaderProps {
   title: string
   icon: string | null
   cover: string | null
+  isLocked?: boolean
   iconPickerOpen: boolean
   coverPickerOpen: boolean
   titleInputRef: RefObject<HTMLInputElement>
@@ -92,6 +93,7 @@ export function EditorPageHeader({
   title,
   icon,
   cover,
+  isLocked = false,
   iconPickerOpen,
   coverPickerOpen,
   titleInputRef,
@@ -214,13 +216,18 @@ export function EditorPageHeader({
         type="text"
         className="mn-title-input"
         value={title}
+        readOnly={isLocked}
         placeholder={t('page.titlePlaceholder')}
-        onCompositionStart={() => { isComposingRef.current = true }}
+        onCompositionStart={() => { if (!isLocked) isComposingRef.current = true }}
         onCompositionEnd={(e) => {
+          if (isLocked) return
           isComposingRef.current = false
           onTitleCommit(e.currentTarget.value)
         }}
-        onChange={(e) => onTitleChange(e.target.value)}
+        onChange={(e) => {
+          if (isLocked) return
+          onTitleChange(e.target.value)
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
             e.preventDefault()

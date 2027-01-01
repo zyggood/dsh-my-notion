@@ -668,23 +668,26 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     editor.setEditable(!isLocked)
   }, [editor, isLocked])
 
+  const recomputeWordStats = useCallback((ed: Editor | null) => {
+    if (!ed) return
+    const text = ed.getText({ blockSeparator: '\n' }) || ''
+    const cjk = (text.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length
+    const latin = (text.replace(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g, ' ').match(/[A-Za-z0-9_]+/g) || []).length
+    const total = cjk + latin
+    const minutes = Math.max(1, Math.ceil(cjk / 350 + latin / 200))
+    setWordStats({ words: total, minutes })
+  }, [])
+
   // CJK-aware word & reading time stats.
   useEffect(() => {
     if (!editor) return
-    const compute = () => {
-      const text = editor.getText({ blockSeparator: '\n' }) || ''
-      const cjk = (text.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length
-      const latin = (text.replace(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g, ' ').match(/[A-Za-z0-9_]+/g) || []).length
-      const total = cjk + latin
-      const minutes = Math.max(1, Math.ceil(cjk / 350 + latin / 200))
-      setWordStats({ words: total, minutes })
-    }
+    const compute = () => recomputeWordStats(editor)
     compute()
     editor.on('update', compute)
     return () => {
       editor.off('update', compute)
     }
-  }, [editor, page.id])
+  }, [editor, page.id, recomputeWordStats])
 
   const uploadAndInsertFile = useCallback(async (ed: Editor, file: File) => {
     try {
@@ -1322,6 +1325,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
             title={title}
             icon={icon}
             cover={cover}
+            isLocked={isLocked}
             iconPickerOpen={iconPickerOpen}
             coverPickerOpen={coverPickerOpen}
             titleInputRef={titleInputRef}
@@ -1672,6 +1676,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
           setBacklinks(nextBacklinks)
           if (editor) {
             editor.commands.setContent(restoredPage.contentJson, false)
+            recomputeWordStats(editor)
           }
           onPageSaved(restoredPage, nextBacklinks)
         }}

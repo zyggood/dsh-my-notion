@@ -314,10 +314,10 @@ export const DB_CORE_STYLES = `
 .mn-db-view-tabs {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 2px;
   min-width: 0;
-  overflow-x: auto;
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 .mn-db-view-tab {
@@ -387,8 +387,11 @@ export const DB_CORE_STYLES = `
 .mn-db-toolbar-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
   padding: 4px 0;
 }
 

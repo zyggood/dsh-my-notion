@@ -321,6 +321,14 @@ export function FloatingPopover({
   }, [reposition])
 
   useEffect(() => {
+    const el = popRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => reposition())
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [reposition])
+
+  useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as Node | null
       if (!target) return
@@ -349,11 +357,13 @@ export function FloatingPopover({
 
   if (!anchorEl || typeof document === 'undefined') return null
 
+  const clampedMaxWidth = Math.min(maxWidth, Math.max(240, window.innerWidth - 24))
+
   return createPortal(
     <div
       ref={popRef}
       className="mn-db-popover"
-      style={{ left: coords.left, top: coords.top, minWidth, maxWidth }}
+      style={{ left: coords.left, top: coords.top, minWidth: Math.min(minWidth, clampedMaxWidth), maxWidth: clampedMaxWidth }}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >

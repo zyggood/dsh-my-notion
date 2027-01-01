@@ -138,7 +138,7 @@ export function BreadcrumbTrail(props: BreadcrumbTrailProps): JSX.Element {
         const isCurrent = idx === breadcrumbs.length - 1
         const isOpen = openCrumbId === crumb.id
         const displayTitle = crumb.id === currentPageId
-          ? currentTitle
+          ? (currentTitle || t('page.untitled'))
           : (crumb.title || t('page.untitled'))
         return (
           <span key={crumb.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 }}>

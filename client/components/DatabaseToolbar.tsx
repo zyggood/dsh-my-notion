@@ -626,8 +626,8 @@ export function DatabaseToolbar({
       {openMenu === 'highlight' && (
         <FloatingPopover
           anchorEl={highlightBtnRef.current}
-          minWidth={320}
-          maxWidth={420}
+          minWidth={290}
+          maxWidth={370}
           onClose={() => setOpenMenu(null)}
         >
           <div className="mn-db-menu-label">{tx('db.toolbar.highlight', 'Highlight rules')}</div>
@@ -637,10 +637,10 @@ export function DatabaseToolbar({
             </div>
           )}
           {(config.conditionalRules ?? []).map(rule => (
-            <div key={rule.id} style={{ display: 'flex', gap: 5, alignItems: 'center', marginBottom: 6 }}>
+            <div key={rule.id} style={{ display: 'flex', gap: 4, alignItems: 'center', marginBottom: 6, width: '100%', boxSizing: 'border-box' }}>
               <select
                 className="mn-db-select"
-                style={{ width: 96 }}
+                style={{ width: 84, minWidth: 0, flexShrink: 1 }}
                 value={rule.propertyId}
                 onChange={e => {
                   const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, propertyId: e.target.value } : r))
@@ -653,7 +653,7 @@ export function DatabaseToolbar({
               </select>
               <select
                 className="mn-db-select"
-                style={{ width: 82 }}
+                style={{ width: 52, minWidth: 0, flexShrink: 0 }}
                 value={rule.op}
                 onChange={e => {
                   const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, op: e.target.value as FilterOp } : r))
@@ -672,7 +672,7 @@ export function DatabaseToolbar({
                 <input
                   type="text"
                   className="mn-db-input"
-                  style={{ flex: 1, minWidth: 54 }}
+                  style={{ flex: 1, minWidth: 48 }}
                   value={String(rule.value ?? '')}
                   onChange={e => {
                     const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, value: e.target.value } : r))
@@ -682,7 +682,7 @@ export function DatabaseToolbar({
               )}
               <select
                 className="mn-db-select"
-                style={{ width: 70 }}
+                style={{ width: 68, minWidth: 0, flexShrink: 0 }}
                 value={rule.color}
                 onChange={e => {
                   const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, color: e.target.value as ConditionalRuleColor } : r))
@@ -696,6 +696,7 @@ export function DatabaseToolbar({
               <button
                 type="button"
                 className="mn-db-btn sm icon"
+                style={{ flexShrink: 0 }}
                 onClick={() => {
                   const next = (config.conditionalRules ?? []).filter(r => r.id !== rule.id)
                   onUpdateViewConfig({ conditionalRules: next })
