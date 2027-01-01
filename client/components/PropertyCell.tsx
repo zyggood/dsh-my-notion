@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { notionApi } from '../api'
 import { dbApi } from '../db-api'
 import type {
   DatabaseRow,
@@ -14,7 +15,7 @@ import type {
   PropertyType,
   RelationTargetItem,
 } from '../db-types'
-import type { TFn } from '../types'
+import type { FileAttachmentMeta, TFn } from '../types'
 
 export const OPTION_COLOR_LIST: OptionColor[] = [
   'default',
@@ -43,6 +44,7 @@ export const PROPERTY_TYPE_META: Record<
   checkbox: { icon: '☑', label: 'Checkbox', editable: true },
   url: { icon: '🔗', label: 'URL', editable: true },
   relation: { icon: '↗', label: 'Relation', editable: true },
+  files: { icon: '📎', label: 'Files', editable: true },
   created_time: { icon: '◷', label: 'Created time', editable: false },
   updated_time: { icon: '↻', label: 'Updated time', editable: false },
   ai_autofill: { icon: '✦', label: 'AI autofill', editable: false },
@@ -1184,6 +1186,78 @@ export function PropertyCell({
             ✦ {tx('db.propType.ai_autofill', 'AI autofill')}
           </span>
         )}
+      </div>
+    )
+  }
+
+  // ---- Files --------------------------------------------------------------
+  if (property.type === 'files') {
+    const files: FileAttachmentMeta[] = Array.isArray(value)
+      ? (value as FileAttachmentMeta[]).filter(f => f && typeof f.url === 'string')
+      : []
+    const handleAddFile = async (file: File) => {
+      try {
+        const res = await notionApi.uploadFile(file)
+        const next: FileAttachmentMeta = {
+          assetId: res.assetId,
+          name: res.filename || file.name || 'file',
+          mimeType: res.mimeType,
+          size: res.size,
+          url: res.url,
+        }
+        onChange([...files, next])
+      } catch {
+        // Ignore failed upload inline; user can retry.
+      }
+    }
+    return (
+      <div className={`mn-db-cell${compact ? ' compact' : ''}${effectiveReadOnly ? ' readonly' : ''}`}>
+        <div className="mn-db-pill-group">
+          {files.map((f, idx) => (
+            <span key={`${f.assetId || f.url}-${idx}`} className="mn-db-pill relation">
+              <a
+                href={f.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: 'inherit', textDecoration: 'none' }}
+                onClick={e => e.stopPropagation()}
+                title={f.name}
+              >
+                📎 {f.name.length > 18 ? `${f.name.slice(0, 17)}…` : f.name}
+              </a>
+              {!effectiveReadOnly && !compact && (
+                <button
+                  type="button"
+                  style={{ border: 0, background: 'transparent', cursor: 'pointer', padding: '0 2px', color: 'inherit', opacity: 0.6 }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onChange(files.filter((_, i) => i !== idx))
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          ))}
+          {!effectiveReadOnly && !compact && (
+            <label
+              className="mn-db-pill"
+              style={{ cursor: 'pointer', opacity: 0.72 }}
+              onClick={e => e.stopPropagation()}
+            >
+              +
+              <input
+                type="file"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  if (file) void handleAddFile(file)
+                }}
+              />
+            </label>
+          )}
+        </div>
       </div>
     )
   }

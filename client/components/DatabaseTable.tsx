@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { computeColumnAggregation, VALID_AGGREGATIONS } from '../../shared/db-aggregations.js'
 import type {
   ColumnAggregation,
+  ConditionalRule,
   DatabaseRow,
   DatabaseSchema,
   DatabaseViewSpec,
@@ -82,6 +83,40 @@ export interface DatabaseTableProps {
   aiBusyKeys?: ReadonlySet<string>
   aiBusyColumnId?: string | null
   t?: TFn
+}
+
+function evalRule(row: DatabaseRow, rule: ConditionalRule, propMap: Map<string, PropertyDefinition>): boolean {
+  const prop = propMap.get(rule.propertyId)
+  if (!prop) return false
+  const raw = prop.type === 'title' ? row.title : row.properties[rule.propertyId]
+  const isEmpty = raw === null || raw === undefined || raw === '' || (Array.isArray(raw) && raw.length === 0)
+  if (rule.op === 'is_empty') return isEmpty
+  if (rule.op === 'is_not_empty') return !isEmpty
+  const target = rule.value
+  switch (rule.op) {
+    case 'eq':
+      return String(raw ?? '').toLowerCase() === String(target ?? '').toLowerCase()
+    case 'neq':
+      return String(raw ?? '').toLowerCase() !== String(target ?? '').toLowerCase()
+    case 'contains':
+      return String(raw ?? '').toLowerCase().includes(String(target ?? '').toLowerCase())
+    case 'not_contains':
+      return !String(raw ?? '').toLowerCase().includes(String(target ?? '').toLowerCase())
+    case 'gt':
+      return Number(raw) > Number(target)
+    case 'gte':
+      return Number(raw) >= Number(target)
+    case 'lt':
+      return Number(raw) < Number(target)
+    case 'lte':
+      return Number(raw) <= Number(target)
+    case 'has':
+      return Array.isArray(raw) ? raw.map(String).includes(String(target ?? '')) : String(raw ?? '') === String(target ?? '')
+    case 'not_has':
+      return Array.isArray(raw) ? !raw.map(String).includes(String(target ?? '')) : String(raw ?? '') !== String(target ?? '')
+    default:
+      return false
+  }
 }
 
 export function DatabaseTable({
@@ -223,6 +258,16 @@ export function DatabaseTable({
   const bottomSpacerHeight = Math.max(0, (rows.length - endIndex) * ROW_HEIGHT)
   const slice = rows.slice(startIndex, endIndex)
 
+  const propMap = useMemo(() => new Map(schema.properties.map(p => [p.id, p])), [schema.properties])
+  const conditionalRules = view?.config?.conditionalRules ?? []
+
+  const getRowTint = (row: DatabaseRow): string | null => {
+    for (const rule of conditionalRules) {
+      if (evalRule(row, rule, propMap)) return rule.color
+    }
+    return null
+  }
+
   return (
     <>
       <div ref={scrollRef} className="mn-db-table-scroll" onScroll={handleScroll}>
@@ -279,31 +324,34 @@ export function DatabaseTable({
           {/* Windowed Virtual Rows */}
           {topSpacerHeight > 0 && <div style={{ height: topSpacerHeight, flexShrink: 0 }} />}
 
-          {slice.map((row) => (
-            <div key={row.pageId} className="mn-db-table-row">
-              {columns.map((col) => {
-                const width = getColWidth(col)
-                const value = col.type === 'title' ? row.title : row.properties[col.id]
-                return (
-                  <div key={col.id} className="mn-db-td" style={{ width }}>
-                    <PropertyCell
-                      property={col}
-                      row={row}
-                      value={value}
-                      showOpenButton={col.type === 'title'}
-                      relationTargets={col.type === 'relation' ? relationTargets[col.id] : undefined}
-                      onChange={(nextVal) => onUpdateCell(row, col, nextVal)}
-                      onCreateOption={onCreateOption}
-                      onOpenRow={onOpenRow}
-                      onTriggerAiAutofill={col.type === 'ai_autofill' ? onTriggerAiAutofill : undefined}
-                      aiGenerating={col.type === 'ai_autofill' && (aiBusyColumnId === col.id || Boolean(aiBusyKeys?.has(`${row.pageId}:${col.id}`)))}
-                      t={t}
-                    />
-                  </div>
-                )
-              })}
-            </div>
-          ))}
+          {slice.map((row) => {
+            const tint = getRowTint(row)
+            return (
+              <div key={row.pageId} className={`mn-db-table-row${tint ? ` mn-db-row-tint-${tint}` : ''}`}>
+                {columns.map((col) => {
+                  const width = getColWidth(col)
+                  const value = col.type === 'title' ? row.title : row.properties[col.id]
+                  return (
+                    <div key={col.id} className="mn-db-td" style={{ width }}>
+                      <PropertyCell
+                        property={col}
+                        row={row}
+                        value={value}
+                        showOpenButton={col.type === 'title'}
+                        relationTargets={col.type === 'relation' ? relationTargets[col.id] : undefined}
+                        onChange={(nextVal) => onUpdateCell(row, col, nextVal)}
+                        onCreateOption={onCreateOption}
+                        onOpenRow={onOpenRow}
+                        onTriggerAiAutofill={col.type === 'ai_autofill' ? onTriggerAiAutofill : undefined}
+                        aiGenerating={col.type === 'ai_autofill' && (aiBusyColumnId === col.id || Boolean(aiBusyKeys?.has(`${row.pageId}:${col.id}`)))}
+                        t={t}
+                      />
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })}
 
           {bottomSpacerHeight > 0 && <div style={{ height: bottomSpacerHeight, flexShrink: 0 }} />}
 

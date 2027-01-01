@@ -50,6 +50,7 @@ import {
   DefinitionDescription,
   DefinitionList,
   DefinitionTerm,
+  FileAttachment,
   Kbd,
   NotionTaskItem,
   ResizableImage,
@@ -85,6 +86,8 @@ import type {
   TFn,
 } from '../types'
 import { AiInlinePanel } from './AiInlinePanel'
+import { EditorOutline } from './editor/EditorOutline'
+import { EditorRevisionsDrawer } from './editor/EditorRevisionsDrawer'
 import { generateId } from './PropertyCell'
 import {
   SAVE_DEBOUNCE_MS,
@@ -143,6 +146,11 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const [cover, setCover] = useState<string | null>(page.cover)
   const [isFavorite, setIsFavorite] = useState(page.isFavorite)
   const [isFullWidth, setIsFullWidth] = useState(page.isFullWidth)
+  const [isLocked, setIsLocked] = useState(Boolean(page.isLocked))
+  const [outlineOpen, setOutlineOpen] = useState(false)
+  const [revisionsOpen, setRevisionsOpen] = useState(false)
+  const [fileAccept, setFileAccept] = useState<string>('')
+  const [wordStats, setWordStats] = useState<{ words: number; minutes: number }>({ words: 0, minutes: 1 })
   const [backlinks, setBacklinks] = useState<BacklinkItem[]>(bundle.backlinks)
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbItem[]>(bundle.breadcrumbs)
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved')
@@ -189,6 +197,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const editorWrapRef = useRef<HTMLDivElement | null>(null)
   const titleInputRef = useRef<HTMLInputElement | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const coverInputRef = useRef<HTMLInputElement | null>(null)
   const pageIdRef = useRef(page.id)
   const isComposingRef = useRef(false)
@@ -330,6 +339,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     Color,
     Highlight.configure({ multicolor: true }),
     ResizableImage,
+    FileAttachment,
     Callout,
     Toggle,
     Columns,
@@ -359,6 +369,10 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       editor: editorInstance,
       range,
       triggerImageUpload: () => imageInputRef.current?.click(),
+      triggerFileUpload: (accept?: string) => {
+        setFileAccept(accept || '')
+        window.setTimeout(() => fileInputRef.current?.click(), 0)
+      },
       createSubpage: () => onCreateChildPage(page.spaceId, page.id),
       openPageLinkPicker: () => openPageLinkManual(editorInstance),
       insertInlineDatabase: () => setDbPickerMode('inline'),
@@ -629,6 +643,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       setCover(page.cover)
       setIsFavorite(page.isFavorite)
       setIsFullWidth(page.isFullWidth)
+      setIsLocked(Boolean(page.isLocked))
       setBacklinks(bundle.backlinks)
       setBreadcrumbs(bundle.breadcrumbs)
       setSaveStatus('saved')
@@ -646,6 +661,62 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       setBacklinks(bundle.backlinks)
     }
   }, [bundle, page, editor, flushSave])
+
+  // Enforce read-only lock mode in TipTap.
+  useEffect(() => {
+    if (!editor) return
+    editor.setEditable(!isLocked)
+  }, [editor, isLocked])
+
+  // CJK-aware word & reading time stats.
+  useEffect(() => {
+    if (!editor) return
+    const compute = () => {
+      const text = editor.getText({ blockSeparator: '\n' }) || ''
+      const cjk = (text.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length
+      const latin = (text.replace(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g, ' ').match(/[A-Za-z0-9_]+/g) || []).length
+      const total = cjk + latin
+      const minutes = Math.max(1, Math.ceil(cjk / 350 + latin / 200))
+      setWordStats({ words: total, minutes })
+    }
+    compute()
+    editor.on('update', compute)
+    return () => {
+      editor.off('update', compute)
+    }
+  }, [editor, page.id])
+
+  const uploadAndInsertFile = useCallback(async (ed: Editor, file: File) => {
+    try {
+      const res = await notionApi.uploadFile(file)
+      ed.chain().focus().insertContent({
+        type: 'fileAttachment',
+        attrs: {
+          assetId: res.assetId,
+          url: res.url,
+          name: res.filename || file.name || 'file',
+          mimeType: res.mimeType,
+          size: res.size,
+        },
+      }).run()
+      scheduleSave({ contentJson: ed.getJSON() }, true)
+      onToast(t('file.uploaded'))
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : t('common.error'))
+    }
+  }, [scheduleSave, onToast, t])
+
+  const handleSaveAsTemplate = useCallback(async () => {
+    try {
+      await notionApi.createTemplate({
+        fromPageId: page.id,
+        title: title || t('page.untitled'),
+      })
+      onToast(t('tpl.saved'))
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : t('common.error'))
+    }
+  }, [page.id, title, onToast, t])
 
   // Auto-focus title input when opening a brand-new blank untitled page.
   useEffect(() => {
@@ -1173,6 +1244,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
           saveLabel={saveLabel}
           isFavorite={isFavorite}
           isFullWidth={isFullWidth}
+          isLocked={isLocked}
+          outlineOpen={outlineOpen}
           sidebarCollapsed={sidebarCollapsed}
           topbarLeading={topbarLeading}
           topbarExtra={topbarExtra}
@@ -1194,6 +1267,15 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
             scheduleSave({ isFullWidth: next }, true)
             setActionsMenuOpen(false)
           }}
+          onToggleLock={() => {
+            const next = !isLocked
+            setIsLocked(next)
+            scheduleSave({ isLocked: next }, true)
+            onToast(next ? t('page.lockedToast') : t('page.unlockedToast'))
+          }}
+          onToggleOutline={() => setOutlineOpen(v => !v)}
+          onOpenRevisions={() => setRevisionsOpen(true)}
+          onSaveAsTemplate={() => void handleSaveAsTemplate()}
           onCopyMarkdown={() => void handleCopyMarkdown()}
           onExportMarkdown={() => void handleExportMarkdown()}
           onTrashPage={onTrashPage}
@@ -1219,6 +1301,21 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         )}
 
         <div className={`mn-page-container${isFullWidth ? ' full-width' : ''}`}>
+          {isLocked && (
+            <div className="mn-locked-banner">
+              <span>🔒 {t('page.lockedBanner')}</span>
+              <button
+                type="button"
+                className="mn-btn"
+                onClick={() => {
+                  setIsLocked(false)
+                  scheduleSave({ isLocked: false }, true)
+                }}
+              >
+                {t('page.unlock')}
+              </button>
+            </div>
+          )}
           {/* Page Header */}
           <EditorPageHeader
             t={t}
@@ -1382,6 +1479,12 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
             </DatabaseEmbedProvider>
           </div>
 
+          <div className="mn-word-stats">
+            <span>{t('editor.wordCount', { count: wordStats.words })}</span>
+            <span>·</span>
+            <span>{t('editor.readTime', { minutes: wordStats.minutes })}</span>
+          </div>
+
           {/* Collapsible Backlinks Footer */}
           <section className="mn-backlinks">
             <button
@@ -1443,6 +1546,17 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
           const file = e.target.files?.[0]
           e.target.value = ''
           if (file && editor) void uploadAndInsertImage(editor, file)
+        }}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={fileAccept || undefined}
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          e.target.value = ''
+          if (file && editor) void uploadAndInsertFile(editor, file)
         }}
       />
       <input
@@ -1538,6 +1652,31 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
           </div>
         </div>
       )}
+
+      <EditorOutline
+        editor={editor}
+        t={t}
+        open={outlineOpen}
+        onClose={() => setOutlineOpen(false)}
+      />
+
+      <EditorRevisionsDrawer
+        open={revisionsOpen}
+        pageId={page.id}
+        currentTitle={title}
+        currentPlainText={editor ? editor.getText({ blockSeparator: '\n' }) : ''}
+        t={t}
+        onClose={() => setRevisionsOpen(false)}
+        onRestored={(restoredPage, nextBacklinks) => {
+          setTitle(restoredPage.title)
+          setBacklinks(nextBacklinks)
+          if (editor) {
+            editor.commands.setContent(restoredPage.contentJson, false)
+          }
+          onPageSaved(restoredPage, nextBacklinks)
+        }}
+        onToast={onToast}
+      />
 
       {/* 6-dot Block Action Menu (portaled to body for reliable Electron clicking) */}
       {blockMenuPos && (

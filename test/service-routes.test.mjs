@@ -47,9 +47,9 @@ async function post(routePath, body = {}) {
 }
 
 describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
-  it('registers every required route path (40 total)', () => {
+  it('registers every required route path (53 total)', () => {
     const routes = Object.values(ROUTES)
-    assert.equal(routes.length, 40, `expected 40 routes, got ${routes.length}`)
+    assert.equal(routes.length, 53, `expected 53 routes, got ${routes.length}`)
     for (const route of routes) {
       assert.ok(byPath.has(route), `route not registered: ${route}`)
     }

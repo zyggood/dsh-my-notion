@@ -5,6 +5,7 @@
 import type React from 'react'
 import { useEffect, useRef, useState } from 'react'
 
+import { notionApi, type BackupListItem } from '../api'
 import { collectDroppedImport, collectFilesFromInput, type DroppedImport } from '../lib/store-zip'
 import type { SpaceItem, TFn } from '../types'
 import { FolderPickerDialog } from './FolderPickerDialog'
@@ -116,6 +117,7 @@ interface DataPortabilityModalProps {
     bytes: Uint8Array
   }) => Promise<PortabilityResponse>
   onCreateBackup: (opts: PortabilityBackupOpts) => Promise<PortabilityResponse>
+  onRestored?: () => void
 }
 
 interface ResultView {
@@ -151,6 +153,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     onImportMarkdown,
     onImportUpload,
     onCreateBackup,
+    onRestored,
   } = props
 
   const text = (key: string, fallback: string): string => {
@@ -182,6 +185,77 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
   const [includeAssets, setIncludeAssets] = useState(true)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<ResultView | null>(null)
+  const [snapshots, setSnapshots] = useState<BackupListItem[]>([])
+  const [snapshotsLoading, setSnapshotsLoading] = useState(false)
+  const [snapshotMsg, setSnapshotMsg] = useState<string | null>(null)
+  const [confirmRestoreDir, setConfirmRestoreDir] = useState<string | null>(null)
+
+  const loadSnapshots = async (dir: string) => {
+    const clean = dir.trim()
+    if (!clean) {
+      setSnapshots([])
+      return
+    }
+    setSnapshotsLoading(true)
+    setSnapshotMsg(null)
+    try {
+      const res = await notionApi.listBackups(clean)
+      if (res.ok) {
+        setSnapshots(res.value.backups)
+      } else {
+        setSnapshots([])
+        setSnapshotMsg(res.error.message)
+      }
+    } catch (err) {
+      setSnapshots([])
+      setSnapshotMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSnapshotsLoading(false)
+    }
+  }
+
+  const handleInspectSnapshot = async (backupDir: string) => {
+    setBusy(true)
+    setSnapshotMsg(null)
+    try {
+      const res = await notionApi.inspectBackup(backupDir)
+      if (res.ok) {
+        setSnapshotMsg(`${text('port.integrityOk', 'Integrity check passed')} (${res.value.assetsChecked} assets)`)
+      } else {
+        setSnapshotMsg(`${text('port.integrityFailed', 'Integrity check failed')}: ${res.error.message}`)
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleRestoreSnapshot = async (backupDir: string) => {
+    setBusy(true)
+    setConfirmRestoreDir(null)
+    setSnapshotMsg(null)
+    try {
+      const res = await notionApi.restoreBackup(backupDir)
+      if (res.ok) {
+        setResult({
+          ok: true,
+          title: text('port.restoreSuccess', 'Backup restored'),
+          lines: [
+            res.value.restoredFrom,
+            ...(res.value.safetyBackupDir ? [`${text('port.safetyBackup', 'Safety backup')}: ${res.value.safetyBackupDir}`] : []),
+          ],
+        })
+        onRestored?.()
+      } else {
+        setResult({
+          ok: false,
+          title: text('port.restoreFailed', 'Restore failed'),
+          lines: [res.error.message],
+        })
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const currentDir = dirByTab[tab] ?? ''
   const setCurrentDir = (nextDir: string) => {
@@ -702,9 +776,92 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
           )}
 
           {tab === 'backup' && (
-            <div className="mn-port-hint">
-              {text('port.backupHint', '备份包含当前 SQLite 数据库、图片资源及完整性清单。')}
-            </div>
+            <>
+              <div className="mn-port-hint">
+                {text('port.backupHint', '备份包含当前 SQLite 数据库、图片资源及完整性清单。')}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>
+                    {text('port.restoreTitle', '从快照恢复')}
+                  </span>
+                  <button
+                    type="button"
+                    className="mn-port-pick-btn"
+                    style={{ minHeight: 28, padding: '0 10px', fontSize: 12 }}
+                    disabled={busy || snapshotsLoading || !currentDir.trim()}
+                    onClick={() => { void loadSnapshots(currentDir) }}
+                  >
+                    {snapshotsLoading ? '...' : text('port.scanSnapshots', '扫描快照')}
+                  </button>
+                </div>
+                {snapshotMsg && (
+                  <div className="mn-port-hint" style={{ opacity: 0.9 }}>{snapshotMsg}</div>
+                )}
+                {snapshots.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 170, overflowY: 'auto' }}>
+                    {snapshots.map(snap => (
+                      <div
+                        key={snap.backupDir}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          border: '1px solid var(--dsw-alias-line-l1, rgba(15, 23, 42, 0.12))',
+                          background: 'var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.03))',
+                          fontSize: 12,
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {snap.createdAt ? new Date(snap.createdAt).toLocaleString() : snap.name}
+                          </div>
+                          <div style={{ opacity: 0.68, fontSize: 11.5 }}>
+                            {snap.pageCount} {text('port.pagesExported', 'Pages')} · {snap.assetCount} {text('port.assetsCopied', 'Assets')}
+                            {!snap.valid ? ` · ${snap.error || 'Invalid'}` : ''}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="mn-port-secondary"
+                            style={{ minHeight: 26, padding: '2px 8px', fontSize: 11.5 }}
+                            disabled={busy}
+                            onClick={() => { void handleInspectSnapshot(snap.backupDir) }}
+                          >
+                            {text('port.verify', '校验')}
+                          </button>
+                          {confirmRestoreDir === snap.backupDir ? (
+                            <button
+                              type="button"
+                              className="mn-port-primary"
+                              style={{ minHeight: 26, minWidth: 0, padding: '2px 8px', fontSize: 11.5, background: '#dc2626' }}
+                              disabled={busy}
+                              onClick={() => { void handleRestoreSnapshot(snap.backupDir) }}
+                            >
+                              {text('port.confirmRestore', '确认恢复')}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="mn-port-secondary"
+                              style={{ minHeight: 26, padding: '2px 8px', fontSize: 11.5 }}
+                              disabled={busy || !snap.valid}
+                              onClick={() => setConfirmRestoreDir(snap.backupDir)}
+                            >
+                              {text('port.restore', '恢复')}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
           )}
 
           {result && (

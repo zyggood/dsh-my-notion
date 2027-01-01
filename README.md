@@ -43,16 +43,19 @@ dsh plugin add file:/path/to/dsh-my-notion
   - Ships a compact boot shell (`lib/client.js`, ~31 KB, strictly `< 40 KB`) with minimal startup strings.
   - The full TipTap editor, multi-view database engine, and `en`/`zh` dictionaries are lazy-loaded on demand via `lib/editor-chunk.js`.
 - **Notion-Style Block Editor**
-  - Powered by TipTap / ProseMirror with Markdown shortcuts, callouts, toggles, 2/3-column layouts, task lists, 3-level ordered lists, resizable local images (SHA-256 deduplicated), inline code, syntax-highlighted code blocks (lowlight), and inline `[[page links]]` with backlinks.
+  - Powered by TipTap / ProseMirror with Markdown shortcuts, simple tables (with borders, colors & compact toolbar), offline KaTeX math (`$...$` / `$$...$$`), zero-dependency offline Mermaid SVG diagrams (8 diagram types), auto-updating `/toc` block, floating right-edge document outline, word/reading-time stats, callouts, toggles, 2/3-column layouts, task lists, 3-level ordered lists, resizable local images (SHA-256 deduplicated), general file & inline PDF attachments (`/file`, `/pdf`), inline code, syntax-highlighted code blocks (lowlight), and inline `[[page links]]` with backlinks.
   - `/` slash command menu, adaptive 6-dot block drag handle (with background colors), and a selection bubble toolbar (links, colors, formatting, clear formatting).
+  - **Version history & Page lock**: automatic throttled snapshots, forced snapshots before AI/Agent edits, line-by-line diff drawer with one-click restore, and read-only page locking.
+  - **Reusable templates**: save any page as a template and create new pages or database rows from saved templates.
+  - **Interactive Knowledge Graph**: force-directed SVG graph visualizing `[[page links]]` and database relations across spaces, with search and orphan filtering.
   - Breadcrumb sibling switcher and Quick Switcher (`Cmd/Ctrl+Shift+K`) powered by SQLite FTS5 with CJK substring fallback.
 - **Multi-View Databases**
-  - **Table**, **Board** (drag-and-drop grouping & reordering), **Gallery**, **List**, and **Calendar** views.
-  - Property types including `title`, `text`, `number`, `select`, `multi_select`, `status`, `date`, `checkbox`, `url`, `relation`, `created_time`, `updated_time`, **Formula** (safe recursive-descent parser, zero `eval`), **Rollup** (batch SQL aggregation without N+1), and **AI Autofill**.
-  - Multi-rule AND/OR filters, multi-column sorts, Table column footer aggregations, linked database views (`/linkedDatabase`), Side Peek drawer, and starter templates (Blank / Tasks board / Notes library).
+  - **Table**, **Board** (drag-and-drop grouping & reordering), **Gallery**, **List**, **Calendar**, and **Chart** (Bar / Line / Donut with click-to-drill-down) views.
+  - Property types including `title`, `text`, `number`, `select`, `multi_select`, `status`, `date`, `checkbox`, `url`, `relation`, `files` (attachments), `created_time`, `updated_time`, **Formula** (safe recursive-descent parser, zero `eval`), **Rollup** (batch SQL aggregation without N+1), and **AI Autofill**.
+  - Multi-rule AND/OR filters, conditional formatting row highlights, multi-column sorts, Table column footer aggregations, linked database views (`/linkedDatabase`), Side Peek drawer, saved row templates, and starter templates (Blank / Tasks board / Notes library).
 - **Local-First Storage & Data Portability**
-  - All data lives in `~/.dsh/state/my-notion/` using Node's built-in `node:sqlite` (`workspace.sqlite`, WAL mode + FTS5) and SHA-256 deduplicated `assets/` (10 MiB limit, allowlisted MIME types).
-  - Copy or download any page as Markdown, export self-contained **ZIP / folder** archives, import via drag-and-drop (**Markdown / ZIP / CSV-to-database**), and run integrity-checked SQLite backups & restores.
+  - All data lives in `~/.dsh/state/my-notion/` using Node's built-in `node:sqlite` (`workspace.sqlite`, WAL mode + FTS5) and SHA-256 deduplicated `assets/` (10 MiB images / 25 MiB file attachments, allowlisted MIME types).
+  - Copy or download any page as Markdown, export self-contained **ZIP / folder** archives, import via drag-and-drop (**Markdown / ZIP / CSV-to-database**), and run integrity-checked SQLite backups with a visual snapshot scan, verify & restore wizard (auto-creates a safety pre-restore backup).
   - All HTTP routes are registered through DSH's native `connection.fetch.register` channel under `/api/dsh-my-notion/*`, inheriting host authentication.
 
 ## DSH Native AI Integration

@@ -19,6 +19,8 @@ interface EditorTopbarProps {
   saveLabel: string
   isFavorite: boolean
   isFullWidth: boolean
+  isLocked?: boolean
+  outlineOpen?: boolean
   sidebarCollapsed: boolean
   topbarLeading: JSX.Element | null
   topbarExtra: JSX.Element | null
@@ -31,6 +33,10 @@ interface EditorTopbarProps {
   onOpenDbPage: (pageId: string) => void
   onToggleFavorite: () => void
   onToggleFullWidth: () => void
+  onToggleLock?: () => void
+  onToggleOutline?: () => void
+  onOpenRevisions?: () => void
+  onSaveAsTemplate?: () => void
   onCopyMarkdown: () => void
   onExportMarkdown: () => void
   onTrashPage: (page: PageMeta) => void
@@ -50,6 +56,8 @@ export function EditorTopbar({
   saveLabel,
   isFavorite,
   isFullWidth,
+  isLocked = false,
+  outlineOpen = false,
   sidebarCollapsed,
   topbarLeading,
   topbarExtra,
@@ -62,6 +70,10 @@ export function EditorTopbar({
   onOpenDbPage,
   onToggleFavorite,
   onToggleFullWidth,
+  onToggleLock,
+  onToggleOutline,
+  onOpenRevisions,
+  onSaveAsTemplate,
   onCopyMarkdown,
   onExportMarkdown,
   onTrashPage,
@@ -124,6 +136,39 @@ export function EditorTopbar({
             <span>{t('ai.askDsh')}</span>
           </button>
         )}
+        {onToggleOutline && (
+          <button
+            type="button"
+            className={`mn-icon-btn${outlineOpen ? ' fav-active' : ''}`}
+            title={t('outline.title')}
+            aria-label={t('outline.title')}
+            onClick={onToggleOutline}
+          >
+            ☰
+          </button>
+        )}
+        {onOpenRevisions && (
+          <button
+            type="button"
+            className="mn-icon-btn"
+            title={t('rev.title')}
+            aria-label={t('rev.title')}
+            onClick={onOpenRevisions}
+          >
+            🕘
+          </button>
+        )}
+        {onToggleLock && (
+          <button
+            type="button"
+            className={`mn-icon-btn${isLocked ? ' fav-active' : ''}`}
+            title={isLocked ? t('page.unlock') : t('page.lock')}
+            aria-label={isLocked ? t('page.unlock') : t('page.lock')}
+            onClick={onToggleLock}
+          >
+            {isLocked ? '🔒' : '🔓'}
+          </button>
+        )}
         <button
           type="button"
           className={`mn-icon-btn${isFavorite ? ' fav-active' : ''}`}
@@ -172,6 +217,19 @@ export function EditorTopbar({
                 >
                   <span className="mn-menu-icon">✦</span>
                   <span>{t('ai.askDsh')}</span>
+                </button>
+              )}
+              {onSaveAsTemplate && (
+                <button
+                  type="button"
+                  className="mn-menu-item"
+                  onClick={() => {
+                    onCloseActionsMenu()
+                    onSaveAsTemplate()
+                  }}
+                >
+                  <span className="mn-menu-icon">📑</span>
+                  <span>{t('tpl.saveAsTemplate')}</span>
                 </button>
               )}
               <button type="button" className="mn-menu-item" onClick={onCopyMarkdown}>

@@ -4,20 +4,24 @@
  */
 import { useEffect, useRef, useState } from 'react'
 
+import { notionApi } from '../api'
 import { getCachedAiStatus, type AiStatusResult } from '../api'
 import { dbApi } from '../db-api'
 import type {
+  ConditionalRule,
+  ConditionalRuleColor,
   DatabaseListItem,
   DatabaseSchema,
   DatabaseViewConfig,
   DatabaseViewSpec,
   DatabaseViewType,
+  FilterOp,
   OptionColor,
   PropertyDefinition,
   PropertyOption,
   PropertyType,
 } from '../db-types'
-import type { TFn } from '../types'
+import type { TFn, TemplateItem } from '../types'
 import {
   FloatingPopover,
   OPTION_COLOR_LIST,
@@ -34,6 +38,7 @@ const VIEW_TYPE_META: Record<DatabaseViewType, { icon: string; label: string }> 
   gallery: { icon: '▦', label: 'Gallery' },
   list: { icon: '☰', label: 'List' },
   calendar: { icon: '📅', label: 'Calendar' },
+  chart: { icon: '◔', label: 'Chart' },
 }
 
 export interface DatabaseToolbarProps {
@@ -79,9 +84,12 @@ export function DatabaseToolbar({
   const addViewBtnRef = useRef<HTMLButtonElement | null>(null)
   const filterBtnRef = useRef<HTMLButtonElement | null>(null)
   const sortBtnRef = useRef<HTMLButtonElement | null>(null)
+  const highlightBtnRef = useRef<HTMLButtonElement | null>(null)
   const propsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const tplBtnRef = useRef<HTMLButtonElement | null>(null)
 
-  const [openMenu, setOpenMenu] = useState<'addView' | 'filter' | 'sort' | 'props' | null>(null)
+  const [openMenu, setOpenMenu] = useState<'addView' | 'filter' | 'sort' | 'highlight' | 'props' | 'templates' | null>(null)
+  const [rowTemplates, setRowTemplates] = useState<TemplateItem[]>([])
   const [viewMenuTarget, setViewMenuTarget] = useState<{ view: DatabaseViewSpec; el: HTMLElement } | null>(null)
   const [renamingViewId, setRenamingViewId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
@@ -459,6 +467,18 @@ export function DatabaseToolbar({
         </button>
 
         <button
+          ref={highlightBtnRef}
+          type="button"
+          className={`mn-db-btn sm${(config.conditionalRules?.length ?? 0) > 0 ? ' active' : ''}`}
+          onClick={() => setOpenMenu(prev => (prev === 'highlight' ? null : 'highlight'))}
+        >
+          <span>{tx('db.toolbar.highlight', 'Highlight')}</span>
+          {(config.conditionalRules?.length ?? 0) > 0 && (
+            <span className="mn-db-badge">{config.conditionalRules!.length}</span>
+          )}
+        </button>
+
+        <button
           ref={propsBtnRef}
           type="button"
           className={`mn-db-btn sm${openMenu === 'props' ? ' active' : ''}`}
@@ -487,6 +507,24 @@ export function DatabaseToolbar({
             </button>
           )}
         </div>
+
+        <button
+          ref={tplBtnRef}
+          type="button"
+          className="mn-db-btn sm"
+          title={tx('tpl.rowTemplates', 'Row templates')}
+          onClick={() => {
+            const next = openMenu === 'templates' ? null : 'templates'
+            setOpenMenu(next)
+            if (next === 'templates') {
+              notionApi.listTemplates({ databaseId: schema.id, kind: 'row' })
+                .then(r => setRowTemplates(r.templates))
+                .catch(() => setRowTemplates([]))
+            }
+          }}
+        >
+          <span>📑</span>
+        </button>
 
         <button type="button" className="mn-db-btn primary sm" onClick={onCreateRow}>
           + {tx('db.toolbar.new', 'New')}
@@ -554,7 +592,7 @@ export function DatabaseToolbar({
           onClose={() => setOpenMenu(null)}
         >
           <div className="mn-db-menu-label">{tx('db.toolbar.addView', 'Add view')}</div>
-          {(['table', 'board', 'gallery', 'list', 'calendar'] as DatabaseViewType[]).map((vt) => (
+          {(['table', 'board', 'gallery', 'list', 'calendar', 'chart'] as DatabaseViewType[]).map((vt) => (
             <button
               key={vt}
               type="button"
@@ -582,6 +620,154 @@ export function DatabaseToolbar({
           onClose={() => setOpenMenu(null)}
           t={t}
         />
+      )}
+
+      {/* Conditional Formatting (Highlight) Popover */}
+      {openMenu === 'highlight' && (
+        <FloatingPopover
+          anchorEl={highlightBtnRef.current}
+          minWidth={320}
+          maxWidth={420}
+          onClose={() => setOpenMenu(null)}
+        >
+          <div className="mn-db-menu-label">{tx('db.toolbar.highlight', 'Highlight rules')}</div>
+          {(config.conditionalRules ?? []).length === 0 && (
+            <div style={{ padding: '6px 8px', fontSize: 12, opacity: 0.65 }}>
+              {tx('db.highlight.empty', 'No highlight rules yet.')}
+            </div>
+          )}
+          {(config.conditionalRules ?? []).map(rule => (
+            <div key={rule.id} style={{ display: 'flex', gap: 5, alignItems: 'center', marginBottom: 6 }}>
+              <select
+                className="mn-db-select"
+                style={{ width: 96 }}
+                value={rule.propertyId}
+                onChange={e => {
+                  const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, propertyId: e.target.value } : r))
+                  onUpdateViewConfig({ conditionalRules: next })
+                }}
+              >
+                {sortedProps.map(p => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+              <select
+                className="mn-db-select"
+                style={{ width: 82 }}
+                value={rule.op}
+                onChange={e => {
+                  const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, op: e.target.value as FilterOp } : r))
+                  onUpdateViewConfig({ conditionalRules: next })
+                }}
+              >
+                <option value="eq">=</option>
+                <option value="neq">≠</option>
+                <option value="contains">~</option>
+                <option value="gt">&gt;</option>
+                <option value="lt">&lt;</option>
+                <option value="is_empty">∅</option>
+                <option value="is_not_empty">≠∅</option>
+              </select>
+              {rule.op !== 'is_empty' && rule.op !== 'is_not_empty' && (
+                <input
+                  type="text"
+                  className="mn-db-input"
+                  style={{ flex: 1, minWidth: 54 }}
+                  value={String(rule.value ?? '')}
+                  onChange={e => {
+                    const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, value: e.target.value } : r))
+                    onUpdateViewConfig({ conditionalRules: next })
+                  }}
+                />
+              )}
+              <select
+                className="mn-db-select"
+                style={{ width: 70 }}
+                value={rule.color}
+                onChange={e => {
+                  const next = (config.conditionalRules ?? []).map(r => (r.id === rule.id ? { ...r, color: e.target.value as ConditionalRuleColor } : r))
+                  onUpdateViewConfig({ conditionalRules: next })
+                }}
+              >
+                {(['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'] as ConditionalRuleColor[]).map(c => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="mn-db-btn sm icon"
+                onClick={() => {
+                  const next = (config.conditionalRules ?? []).filter(r => r.id !== rule.id)
+                  onUpdateViewConfig({ conditionalRules: next })
+                }}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="mn-db-menu-item"
+            onClick={() => {
+              const firstProp = sortedProps[0]
+              if (!firstProp) return
+              const rule: ConditionalRule = {
+                id: generateId('cnd'),
+                propertyId: firstProp.id,
+                op: 'eq',
+                value: '',
+                color: 'yellow',
+              }
+              onUpdateViewConfig({ conditionalRules: [...(config.conditionalRules ?? []), rule] })
+            }}
+          >
+            {tx('db.highlight.add', '+ Add highlight rule')}
+          </button>
+        </FloatingPopover>
+      )}
+
+      {/* Row Templates Popover */}
+      {openMenu === 'templates' && (
+        <FloatingPopover
+          anchorEl={tplBtnRef.current}
+          minWidth={210}
+          maxWidth={280}
+          onClose={() => setOpenMenu(null)}
+        >
+          <div className="mn-db-menu-label">{tx('tpl.rowTemplates', 'Row templates')}</div>
+          {rowTemplates.length === 0 ? (
+            <div style={{ padding: '6px 8px', fontSize: 12, opacity: 0.65 }}>
+              {tx('tpl.empty', 'No saved templates yet.')}
+            </div>
+          ) : rowTemplates.map(tpl => (
+            <div key={tpl.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <button
+                type="button"
+                className="mn-db-menu-item"
+                style={{ flex: 1 }}
+                onClick={() => {
+                  setOpenMenu(null)
+                  void notionApi.applyTemplate({ id: tpl.id, databaseId: schema.id })
+                    .then(() => onSearchChange(search))
+                }}
+              >
+                <span>{tpl.icon || '📄'}</span>
+                <span>{tpl.title}</span>
+              </button>
+              <button
+                type="button"
+                className="mn-db-btn sm icon"
+                onClick={() => {
+                  void notionApi.deleteTemplate(tpl.id).then(() => {
+                    setRowTemplates(prev => prev.filter(item => item.id !== tpl.id))
+                  })
+                }}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </FloatingPopover>
       )}
 
       {/* Multi-Sort Builder Popover */}

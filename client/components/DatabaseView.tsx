@@ -24,6 +24,7 @@ import type {
 import type { TFn } from '../types'
 import { DatabaseBoard } from './DatabaseBoard'
 import { DatabaseCalendar } from './DatabaseCalendar'
+import { DatabaseChart } from './DatabaseChart'
 import { DatabaseGallery } from './DatabaseGallery'
 import { DatabaseList } from './DatabaseList'
 import { DatabaseTable } from './DatabaseTable'
@@ -1023,6 +1024,15 @@ export function DatabaseView({
             onCreateRow={handleCalendarCreateRow}
             onUpdateRowProps={handleCalendarUpdateRowProps}
             onUpdateViewConfig={handleUpdateViewConfig}
+          />
+        ) : activeView?.type === 'chart' ? (
+          <DatabaseChart
+            schema={schema}
+            rows={rows}
+            config={activeView.config}
+            t={t}
+            onUpdateConfig={handleUpdateViewConfig}
+            onOpenRow={onOpenRow}
           />
         ) : (
           <DatabaseTable

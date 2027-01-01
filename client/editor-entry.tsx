@@ -21,6 +21,7 @@ import {
 import { BreadcrumbTrail } from './components/BreadcrumbTrail'
 import { DatabaseView } from './components/DatabaseView'
 import { DataPortabilityModal } from './components/DataPortabilityModal'
+import { GraphView } from './components/GraphView'
 import { NotionEditor } from './components/NotionEditor'
 import { PluginSettings } from './components/PluginSettings'
 import { generateId } from './components/PropertyCell'
@@ -335,13 +336,17 @@ interface WorkspaceTopbarActionsProps {
   t: TFn
   disabled?: boolean
   onOpenSearch: () => void
+  onOpenGraph: () => void
   onCreatePage: () => void
   onCreateDatabase: (template: DatabaseTemplate) => void
+  onApplyTemplate: (templateId: string) => void
+  spaceId: string | null
 }
 
 function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element {
-  const { t, disabled = false, onOpenSearch, onCreatePage, onCreateDatabase } = props
+  const { t, disabled = false, onOpenSearch, onOpenGraph, onCreatePage, onCreateDatabase, onApplyTemplate, spaceId } = props
   const [menuOpen, setMenuOpen] = useState(false)
+  const [pageTemplates, setPageTemplates] = useState<Array<{ id: string; title: string; icon: string | null }>>([])
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 44, left: 0 })
   const btnRef = useRef<HTMLButtonElement | null>(null)
   const popRef = useRef<HTMLDivElement | null>(null)
@@ -355,6 +360,9 @@ function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element
         const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8))
         const top = Math.min(rect.bottom + 6, window.innerHeight - 160)
         setPos({ top, left })
+        notionApi.listTemplates({ spaceId: spaceId || undefined, kind: 'page' })
+          .then(res => setPageTemplates(res.templates))
+          .catch(() => setPageTemplates([]))
       }
       return !prev
     })
@@ -398,6 +406,20 @@ function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element
           <path d="M8 3.2v9.6M3.2 8h9.6" />
         </svg>
         <span>{t('topbar.newBtn')}</span>
+      </button>
+      <button
+        type="button"
+        className="mn-icon-btn mn-no-drag"
+        title={t('graph.title')}
+        aria-label={t('graph.title')}
+        onClick={onOpenGraph}
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+          <circle cx="4" cy="4" r="2" />
+          <circle cx="12" cy="5" r="2" />
+          <circle cx="7" cy="12.5" r="2" />
+          <path d="M5.8 4.4L10.1 4.8M4.8 5.8L6.3 10.6M11 6.7L8.2 10.9" />
+        </svg>
       </button>
       <button
         type="button"
@@ -468,6 +490,43 @@ function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element
             <span className="mn-menu-icon">▦</span>
             <span className="mn-menu-item-label">{t('topbar.newNotesDb')}</span>
           </button>
+          {pageTemplates.length > 0 && (
+            <>
+              <div className="mn-menu-sep" />
+              <div style={{ padding: '4px 10px', fontSize: 11, opacity: 0.6 }}>{t('tpl.pageTemplates')}</div>
+              {pageTemplates.slice(0, 8).map(tpl => (
+                <div key={tpl.id} style={{ display: 'flex', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="mn-menu-item"
+                    style={{ flex: 1, minWidth: 0 }}
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onApplyTemplate(tpl.id)
+                    }}
+                  >
+                    <span className="mn-menu-icon">{tpl.icon || '📑'}</span>
+                    <span className="mn-menu-item-label">{tpl.title}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-icon-btn"
+                    style={{ width: 22, height: 22, fontSize: 11, marginRight: 4 }}
+                    title={t('common.delete')}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void notionApi.deleteTemplate(tpl.id).then(() => {
+                        setPageTemplates(prev => prev.filter(item => item.id !== tpl.id))
+                      })
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </>
+          )}
         </div>,
         document.body,
       )}
@@ -522,6 +581,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   const [spaceModal, setSpaceModal] = useState<{ mode: 'create' | 'edit'; space?: SpaceItem } | null>(null)
   const [trashOpen, setTrashOpen] = useState(false)
   const [portabilityOpen, setPortabilityOpen] = useState(false)
+  const [graphOpen, setGraphOpen] = useState(false)
   const [trashItems, setTrashItems] = useState<PageMeta[]>([])
   const [trashLoading, setTrashLoading] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
@@ -1339,6 +1399,23 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       t={t}
       disabled={!targetSpaceId}
       onOpenSearch={() => switcher.open()}
+      onOpenGraph={() => setGraphOpen(true)}
+      spaceId={targetSpaceId}
+      onApplyTemplate={(tplId) => {
+        if (!targetSpaceId) return
+        void notionApi.applyTemplate({ id: tplId, spaceId: targetSpaceId })
+          .then((bundle) => {
+            if (bundle?.page?.id) {
+              setPages(prev => [...prev, bundle.page])
+              setActiveSpaceId(bundle.page.spaceId)
+              setTrashOpen(false)
+              setSelectedPageId(bundle.page.id)
+              setCurrentBundle(bundle)
+              showToast(t('tpl.applied'))
+            }
+          })
+          .catch((err) => showToast(err instanceof Error ? err.message : t('common.error')))
+      }}
       onCreatePage={() => {
         if (targetSpaceId) void handleCreatePage(targetSpaceId, null)
       }}
@@ -1622,6 +1699,17 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
           onImportMarkdown={handleImportMarkdown}
           onImportUpload={handleImportUpload}
           onCreateBackup={opts => notionApi.createBackup(opts)}
+          onRestored={() => { void loadBootstrap(selectedPageId) }}
+        />
+      )}
+
+      {graphOpen && (
+        <GraphView
+          spaces={spaces}
+          initialSpaceId={activeSpaceId}
+          t={t}
+          onSelectPage={(pid) => { void openPage(pid) }}
+          onClose={() => setGraphOpen(false)}
         />
       )}
 

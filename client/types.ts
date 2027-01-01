@@ -25,6 +25,7 @@ export interface PageMeta {
   cover: string | null
   isFavorite: boolean
   isFullWidth: boolean
+  isLocked?: boolean
   isTrashed: boolean
   trashedAt: number | null
   kind?: 'page' | 'database'
@@ -118,10 +119,72 @@ export interface SearchResultItem {
   snippetSegments: HighlightSegment[]
 }
 
+export interface PageRevisionMeta {
+  id: string
+  pageId: string
+  title: string
+  reason: string
+  createdAt: number
+  charCount: number
+}
+
+export interface PageRevisionFull {
+  id: string
+  pageId: string
+  title: string
+  contentJson: Record<string, unknown>
+  plainText: string
+  reason: string
+  createdAt: number
+}
+
+export interface TemplateItem {
+  id: string
+  spaceId: string | null
+  databaseId: string | null
+  kind: 'page' | 'row'
+  title: string
+  icon: string | null
+  contentJson: Record<string, unknown>
+  properties: Record<string, unknown>
+  createdAt: number
+  updatedAt: number
+}
+
+export interface GraphNode {
+  id: string
+  spaceId: string
+  spaceName: string
+  title: string
+  icon: string | null
+  kind: string
+  degree: number
+}
+
+export interface GraphEdge {
+  source: string
+  target: string
+  kind: 'page_link' | 'relation'
+}
+
+export interface GraphData {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+}
+
+export interface FileAttachmentMeta {
+  assetId: string
+  name: string
+  mimeType: string
+  size: number
+  url: string
+}
+
 export interface UploadResult {
   assetId: string
   url: string
   mimeType: string
+  ext?: string
   size: number
   sha256: string
   deduplicated: boolean

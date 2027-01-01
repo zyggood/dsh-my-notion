@@ -4,10 +4,14 @@
 import type {
   BootstrapPayload,
   EnsureWorkspaceSpaceResult,
+  GraphData,
   PageBundle,
   PageMeta,
+  PageRevisionFull,
+  PageRevisionMeta,
   SearchResultItem,
   SpaceItem,
+  TemplateItem,
   UploadResult,
 } from './types'
 
@@ -54,6 +58,36 @@ export interface CreateBackupResult {
     assetCount: number
     assets: Array<{ path: string; sha256?: string; size?: number }>
   }
+}
+
+export interface BackupListItem {
+  name: string
+  backupDir: string
+  createdAt: string | null
+  spaceCount: number
+  pageCount: number
+  assetCount: number
+  valid: boolean
+  error?: string
+}
+
+export interface ListBackupsResult {
+  targetDir: string
+  backups: BackupListItem[]
+}
+
+export interface InspectBackupResult {
+  backupDir: string
+  valid: boolean
+  sqliteSha256: string
+  integrityCheck: string
+  assetsChecked: number
+}
+
+export interface RestoreBackupResult {
+  restoredFrom: string
+  safetyBackupDir: string | null
+  manifest: CreateBackupResult['manifest']
 }
 
 export interface DirectoryShortcut {
@@ -249,12 +283,94 @@ export const notionApi = {
     cover?: string | null
     isFavorite?: boolean
     isFullWidth?: boolean
+    isLocked?: boolean
     contentJson?: Record<string, unknown>
+    revisionReason?: string
   }) {
     return postJson<{ page: PageBundle['page']; backlinks: PageBundle['backlinks'] }>(
       '/api/dsh-my-notion/pages/save',
       input,
     )
+  },
+
+  listPageRevisions(pageId: string, limit = 50) {
+    return postJson<{ revisions: PageRevisionMeta[] }>('/api/dsh-my-notion/pages/revisions/list', { pageId, limit })
+  },
+
+  getPageRevision(id: string) {
+    return postJson<PageRevisionFull>('/api/dsh-my-notion/pages/revisions/get', { id })
+  },
+
+  createPageRevision(pageId: string, reason = 'manual') {
+    return postJson<PageRevisionMeta>('/api/dsh-my-notion/pages/revisions/create', { pageId, reason })
+  },
+
+  restorePageRevision(id: string) {
+    return postJson<{ page: PageBundle['page']; backlinks: PageBundle['backlinks'] }>(
+      '/api/dsh-my-notion/pages/revisions/restore',
+      { id },
+    )
+  },
+
+  listTemplates(input: { spaceId?: string; databaseId?: string; kind?: 'page' | 'row' } = {}) {
+    return postJson<{ templates: TemplateItem[] }>('/api/dsh-my-notion/templates/list', input)
+  },
+
+  createTemplate(input: {
+    fromPageId?: string
+    spaceId?: string | null
+    databaseId?: string | null
+    kind?: 'page' | 'row'
+    title?: string
+    icon?: string | null
+    contentJson?: Record<string, unknown>
+    properties?: Record<string, unknown>
+  }) {
+    return postJson<TemplateItem>('/api/dsh-my-notion/templates/create', input)
+  },
+
+  deleteTemplate(id: string) {
+    return postJson<{ id: string; deleted: boolean }>('/api/dsh-my-notion/templates/delete', { id })
+  },
+
+  applyTemplate(input: { id: string; spaceId?: string; parentId?: string | null; databaseId?: string; title?: string }) {
+    return postJson<any>('/api/dsh-my-notion/templates/apply', input)
+  },
+
+  getGraph(spaceId?: string) {
+    return postJson<GraphData>('/api/dsh-my-notion/graph', spaceId ? { spaceId } : {})
+  },
+
+  listBackups(targetDir: string) {
+    return postEnvelope<ListBackupsResult>('/api/dsh-my-notion/portability/backup-list', { targetDir })
+  },
+
+  inspectBackup(backupDir: string) {
+    return postEnvelope<InspectBackupResult>('/api/dsh-my-notion/portability/backup-inspect', { backupDir })
+  },
+
+  restoreBackup(backupDir: string) {
+    return postEnvelope<RestoreBackupResult>('/api/dsh-my-notion/portability/backup-restore', { backupDir })
+  },
+
+  async uploadFile(file: File): Promise<UploadResult> {
+    const query = new URLSearchParams({
+      filename: file.name || 'file',
+      mimeType: file.type || 'application/octet-stream',
+    })
+    const res = await fetch(`/api/dsh-my-notion/upload-file?${query.toString()}`, {
+      method: 'POST',
+      headers: {
+        'content-type': file.type || 'application/octet-stream',
+        'x-filename': file.name || 'file',
+      },
+      body: file,
+    })
+    const envelope = await res.json().catch(() => null)
+    if (!envelope || !envelope.ok) {
+      throw new Error(envelope?.error?.message || envelope?.error?.code || `HTTP ${res.status}`)
+    }
+    return envelope.value as UploadResult
   },
 
   movePage(input: { id: string; targetSpaceId?: string; targetParentId?: string | null; sortOrder?: number }) {

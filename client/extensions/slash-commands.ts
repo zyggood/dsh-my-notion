@@ -7,6 +7,7 @@ export interface SlashCommandContext {
   editor: Editor
   range: { from: number; to: number }
   triggerImageUpload: () => void
+  triggerFileUpload?: (accept?: string) => void
   createSubpage: () => void
   openPageLinkPicker: () => void
   insertInlineDatabase?: () => void
@@ -211,6 +212,28 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     run: ({ editor, range, triggerImageUpload }) => {
       editor.chain().focus().deleteRange(range).run()
       triggerImageUpload()
+    },
+  },
+  {
+    id: 'file',
+    icon: '📎',
+    labelKey: 'block.file',
+    desc: 'Upload a file attachment',
+    keywords: ['file', 'attachment', 'upload', 'doc', 'zip', 'audio', 'video', '文件', '附件', '上传'],
+    run: ({ editor, range, triggerFileUpload }) => {
+      editor.chain().focus().deleteRange(range).run()
+      triggerFileUpload?.()
+    },
+  },
+  {
+    id: 'pdf',
+    icon: '📕',
+    labelKey: 'block.pdf',
+    desc: 'Embed and preview a PDF file',
+    keywords: ['pdf', 'document', 'embed', 'preview', '文档', '预览'],
+    run: ({ editor, range, triggerFileUpload }) => {
+      editor.chain().focus().deleteRange(range).run()
+      triggerFileUpload?.('application/pdf,.pdf')
     },
   },
   {

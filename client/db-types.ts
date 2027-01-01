@@ -14,6 +14,7 @@ export type PropertyType =
   | 'checkbox'
   | 'url'
   | 'relation'
+  | 'files'
   | 'created_time'
   | 'updated_time'
   | 'ai_autofill'
@@ -135,8 +136,28 @@ export interface SortRule {
   direction: 'asc' | 'desc'
 }
 
-export type DatabaseViewType = 'table' | 'board' | 'gallery' | 'list' | 'calendar'
+export type DatabaseViewType = 'table' | 'board' | 'gallery' | 'list' | 'calendar' | 'chart'
 export type CardCoverSource = 'none' | 'page_cover' | 'first_image'
+
+export type ChartType = 'bar' | 'line' | 'donut'
+export type ChartAgg = 'count' | 'sum' | 'avg'
+
+export interface ChartConfig {
+  chartType: ChartType
+  xPropertyId: string | null
+  yAggregation: ChartAgg
+  yPropertyId: string | null
+}
+
+export type ConditionalRuleColor = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'gray'
+
+export interface ConditionalRule {
+  id: string
+  propertyId: string
+  op: FilterOp
+  value?: unknown
+  color: ConditionalRuleColor
+}
 
 export interface DatabaseViewConfig {
   filters: FilterRule[]
@@ -149,6 +170,8 @@ export interface DatabaseViewConfig {
   cardPropertyIds?: string[]
   datePropertyId?: string | null
   columnAggregations?: Record<string, ColumnAggregation>
+  chartConfig?: ChartConfig
+  conditionalRules?: ConditionalRule[]
 }
 
 export interface DatabaseViewSpec {

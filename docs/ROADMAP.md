@@ -45,8 +45,28 @@
 
 ---
 
-## 未来规划（v0.3+ 候选）
+## 近期已落地（v0.3.x – v0.4.0 增量）
 
-- 可视化备份恢复向导（在「数据与备份」弹窗中直接浏览并校验历史快照后恢复）。
-- 块级协作与历史版本快照（Page revision history）。
-- 更丰富的数据库视图配置（看板游泳道、日历周视图、画廊卡片字段自定义排序）。
+### v0.3.x 编辑器与模块化重构 ✅
+- 简单表格块（`client/extensions/table.ts` + 紧凑表格工具栏 `EditorTableToolbar.tsx`）。
+- 离线 KaTeX 数学公式（行内 & 块级）与零依赖离线 Mermaid SVG 渲染器（8 种图，`shared/mermaid-render.js`）。
+- 文内 `/toc` 目录块、侧栏目录树替换模式同步、Biome lint CI。
+- 模块化拆分：`lib/store/`（`schema` / `spaces` / `pages` / `databases` / `assets`）、`client/components/editor/`、`client/components/database/`、`client/styles/` 与 `shared/`。
+
+### v0.4.0（借鉴 Anytype & AppFlowy）✅
+- **页面版本历史与页面锁定**：`page_revisions` 表（自动节流 + 手动 + `agent_before_edit` + `before_restore`）、逐行 Diff 抽屉与一键恢复；`is_locked` 只读锁定保护。
+- **可视化备份恢复向导**：`listBackups` + `validateBackupIntegrity` + `restoreBackup`（安全预备份 + `store.reopen()` 热重开）。
+- **右侧悬浮文档大纲 + 字数/阅读时长统计**：自动提取 H1–H3 标题与中英文混排字数/时长估算。
+- **页面与数据库行模板**：`templates` 表、存为模板、顶栏与数据库工具栏快捷套用与管理。
+- **通用文件 / PDF 附件与 `files` 数据库列**：白名单扩展（25 MiB 上限，安全 MIME，PDF/音视频 inline，其余 attachment）、`/file` 与 `/pdf` 内嵌预览块。
+- **数据库 Chart 图表视图与条件格式高亮**：零依赖 SVG 柱状图/折线图/环形图（支持点击下钻），按规则为表格行着色。
+- **交互式知识图谱视图（Graph View）**：零依赖 SVG 力导向图谱，融合 `page_links` 与 `database_relations`，支持空间过滤、搜索与隐藏孤立节点。
+
+---
+
+## 未来规划（v0.5+ 候选）
+
+- 定期重复数据库模板（Daily/Weekly 自动按模板创建行）。
+- 混合语义检索（FTS5 + 本地向量/RAG）并开放给 `my_notion_search`。
+- 看板泳道、日历周视图与多块框选批量操作。
+- 轻量 Git / 网盘目录双向增量同步。

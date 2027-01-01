@@ -705,3 +705,151 @@ export const ResizableImage = Image.extend({
     }
   },
 })
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function fileBadgeIcon(mimeType: string, name: string): string {
+  const m = (mimeType || '').toLowerCase()
+  const lower = (name || '').toLowerCase()
+  if (m === 'application/pdf' || lower.endsWith('.pdf')) return '📕'
+  if (m.startsWith('audio/')) return '🎧'
+  if (m.startsWith('video/')) return '🎬'
+  if (m.includes('zip') || lower.endsWith('.zip')) return '🗜️'
+  if (m.includes('spreadsheet') || lower.endsWith('.xlsx') || lower.endsWith('.csv')) return '📊'
+  if (m.includes('presentation') || lower.endsWith('.pptx')) return '📽️'
+  if (m.includes('word') || lower.endsWith('.docx')) return '📘'
+  return '📎'
+}
+
+/**
+ * File / PDF attachment block with pure-DOM NodeView and toggleable PDF preview.
+ */
+export const FileAttachment = Node.create({
+  name: 'fileAttachment',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: true,
+
+  addAttributes() {
+    return {
+      assetId: { default: '' },
+      url: { default: '' },
+      name: { default: 'file' },
+      mimeType: { default: 'application/octet-stream' },
+      size: { default: 0 },
+    }
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-type="file-attachment"]' }]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'file-attachment', class: 'mn-file-card' })]
+  },
+
+  addNodeView() {
+    return ({ node }) => {
+      const dom = document.createElement('div')
+      dom.dataset.type = 'file-attachment'
+      dom.className = 'mn-file-card-wrap'
+      dom.contentEditable = 'false'
+
+      let previewOpen = false
+      let previewEl: HTMLIFrameElement | null = null
+
+      const card = document.createElement('div')
+      card.className = 'mn-file-card'
+
+      const iconEl = document.createElement('span')
+      iconEl.className = 'mn-file-icon'
+
+      const info = document.createElement('div')
+      info.className = 'mn-file-info'
+      const nameEl = document.createElement('div')
+      nameEl.className = 'mn-file-name'
+      const metaEl = document.createElement('div')
+      metaEl.className = 'mn-file-meta'
+      info.appendChild(nameEl)
+      info.appendChild(metaEl)
+
+      const actions = document.createElement('div')
+      actions.className = 'mn-file-actions'
+
+      const previewBtn = document.createElement('button')
+      previewBtn.type = 'button'
+      previewBtn.className = 'mn-file-btn'
+      previewBtn.textContent = 'PDF'
+
+      const dlLink = document.createElement('a')
+      dlLink.className = 'mn-file-btn'
+      dlLink.textContent = '↓'
+      dlLink.title = 'Download'
+      dlLink.target = '_blank'
+      dlLink.rel = 'noopener noreferrer'
+
+      const sync = (attrs: Record<string, unknown>) => {
+        const url = String(attrs.url || '')
+        const name = String(attrs.name || 'file')
+        const mimeType = String(attrs.mimeType || 'application/octet-stream')
+        const size = Number(attrs.size || 0)
+        const isPdf = mimeType.toLowerCase() === 'application/pdf' || name.toLowerCase().endsWith('.pdf')
+
+        iconEl.textContent = fileBadgeIcon(mimeType, name)
+        nameEl.textContent = name
+        metaEl.textContent = [formatFileSize(size), mimeType.split(';')[0]].filter(Boolean).join(' · ')
+        dlLink.href = url
+        dlLink.download = name
+        previewBtn.style.display = isPdf ? '' : 'none'
+        previewBtn.textContent = previewOpen ? 'Hide PDF' : 'Preview PDF'
+        if (isPdf && previewOpen && !previewEl && url) {
+          previewEl = document.createElement('iframe')
+          previewEl.className = 'mn-pdf-preview'
+          previewEl.src = url
+          previewEl.title = name
+          dom.appendChild(previewEl)
+        } else if ((!isPdf || !previewOpen) && previewEl) {
+          previewEl.remove()
+          previewEl = null
+        }
+      }
+
+      previewBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+      previewBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        previewOpen = !previewOpen
+        sync(node.attrs)
+      })
+
+      actions.appendChild(previewBtn)
+      actions.appendChild(dlLink)
+      card.appendChild(iconEl)
+      card.appendChild(info)
+      card.appendChild(actions)
+      dom.appendChild(card)
+      sync(node.attrs)
+
+      return {
+        dom,
+        update(updatedNode) {
+          if (updatedNode.type.name !== 'fileAttachment') return false
+          sync(updatedNode.attrs)
+          return true
+        },
+        ignoreMutation() {
+          return true
+        },
+      }
+    }
+  },
+})
