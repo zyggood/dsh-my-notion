@@ -1,13 +1,15 @@
 /**
- * Polished Obsidian/Anytype-style interactive force-directed SVG Knowledge Graph view.
+ * Minimal, Obsidian-style interactive force-directed SVG Knowledge Graph view.
+ *
+ * Design goals: calm canvas, quiet edges, small nodes, labels that appear only
+ * when they help (hubs, hover neighbourhood, search hits, or when zoomed in).
  *
  * Features:
- * - Dot-grid adaptive canvas (light/dark themes)
- * - Pan (drag canvas), wheel zoom, floating +, −, Reset controls
+ * - Pan (drag canvas), cursor-anchored wheel zoom, floating zoom controls
  * - Draggable nodes (click without dragging opens the page)
- * - Curved quadratic Bezier edges (solid for page links, dashed for DB relations)
- * - Soft glow halo, pill-backed labels, hover neighborhood highlight & detail card
- * - Space filter, search filter, hide orphans toggle, and bottom-left legend pills
+ * - Hover neighbourhood highlight & detail card
+ * - Search highlights matches without re-running the layout
+ * - Space filter, hide-orphans switch, clickable legend to toggle node kinds
  */
 import type React from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -28,21 +30,38 @@ interface Vec2 {
   y: number
 }
 
+type NodeKind = 'page' | 'database' | 'row'
+
 const WIDTH = 960
 const HEIGHT = 600
-const MIN_SCALE = 0.4
-const MAX_SCALE = 2.6
+const MIN_SCALE = 0.35
+const MAX_SCALE = 3
+const LABEL_ZOOM_THRESHOLD = 1.35
 
-function nodeColor(kind: string): string {
-  if (kind === 'database') return '#6366f1'
-  if (kind === 'row') return '#0ea5e9'
-  return '#10b981'
+const KIND_COLORS: Record<NodeKind, string> = {
+  page: '#6366f1',
+  database: '#f59e0b',
+  row: '#14b8a6',
 }
 
-function nodeKindLabel(kind: string): string {
-  if (kind === 'database') return 'Database'
-  if (kind === 'row') return 'DB Row'
-  return 'Page'
+function normalizeKind(kind: string): NodeKind {
+  if (kind === 'database') return 'database'
+  if (kind === 'row') return 'row'
+  return 'page'
+}
+
+function nodeColor(kind: string): string {
+  return KIND_COLORS[normalizeKind(kind)]
+}
+
+function kindLabelKey(kind: NodeKind): string {
+  if (kind === 'database') return 'graph.kindDatabase'
+  if (kind === 'row') return 'graph.kindRow'
+  return 'graph.kindPage'
+}
+
+function nodeRadius(degree: number): number {
+  return Math.min(13, 4.5 + Math.sqrt(degree) * 2.1)
 }
 
 function computeForceLayout(nodes: GraphNode[], edges: GraphData['edges']): Map<string, Vec2> {
@@ -68,7 +87,7 @@ function computeForceLayout(nodes: GraphNode[], edges: GraphData['edges']): Map<
   })
 
   const idxMap = new Map(nodes.map((n, i) => [n.id, i]))
-  const iters = Math.min(160, Math.max(60, count * 2))
+  const iters = Math.min(180, Math.max(80, count * 2))
 
   for (let step = 0; step < iters; step += 1) {
     const cool = 1 - step / (iters + 10)
@@ -79,7 +98,7 @@ function computeForceLayout(nodes: GraphNode[], edges: GraphData['edges']): Map<
         const dy = pos[j].y - pos[i].y
         const distSq = dx * dx + dy * dy + 25
         const dist = Math.sqrt(distSq)
-        const force = (4200 / distSq) * cool
+        const force = (4600 / distSq) * cool
         const fx = (dx / dist) * force
         const fy = (dy / dist) * force
         pos[i].vx -= fx
@@ -96,8 +115,8 @@ function computeForceLayout(nodes: GraphNode[], edges: GraphData['edges']): Map<
       const dx = pos[b].x - pos[a].x
       const dy = pos[b].y - pos[a].y
       const dist = Math.sqrt(dx * dx + dy * dy) || 1
-      const targetLen = 132
-      const f = (dist - targetLen) * 0.045 * cool
+      const targetLen = 110
+      const f = (dist - targetLen) * 0.05 * cool
       const fx = (dx / dist) * f
       const fy = (dy / dist) * f
       pos[a].vx += fx
@@ -110,8 +129,8 @@ function computeForceLayout(nodes: GraphNode[], edges: GraphData['edges']): Map<
       const degPull = 0.012 + Math.min(0.02, nodes[i].degree * 0.002)
       pos[i].vx = (pos[i].vx + (cx - pos[i].x) * degPull) * 0.72
       pos[i].vy = (pos[i].vy + (cy - pos[i].y) * degPull) * 0.72
-      pos[i].x = Math.max(56, Math.min(WIDTH - 56, pos[i].x + pos[i].vx))
-      pos[i].y = Math.max(56, Math.min(HEIGHT - 56, pos[i].y + pos[i].vy))
+      pos[i].x = Math.max(48, Math.min(WIDTH - 48, pos[i].x + pos[i].vx))
+      pos[i].y = Math.max(48, Math.min(HEIGHT - 48, pos[i].y + pos[i].vy))
     }
   }
 
@@ -121,24 +140,57 @@ function computeForceLayout(nodes: GraphNode[], edges: GraphData['edges']): Map<
   return result
 }
 
-function estimateLabelWidth(text: string): number {
-  let w = 0
-  for (const ch of text) {
-    w += ch.charCodeAt(0) > 255 ? 11.2 : 6.4
-  }
-  return Math.max(36, w + 14)
+function truncate(text: string, max: number): string {
+  const s = text || 'Untitled'
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
 
-function curvedEdgePath(a: Vec2, b: Vec2, indexSeed: number): string {
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const dist = Math.sqrt(dx * dx + dy * dy) || 1
-  const nx = -dy / dist
-  const ny = dx / dist
-  const bend = Math.min(28, dist * 0.14) * (indexSeed % 2 === 0 ? 1 : -1)
-  const mx = (a.x + b.x) / 2 + nx * bend
-  const my = (a.y + b.y) / 2 + ny * bend
-  return `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`
+/* ---------- Tiny inline icons (currentColor) ---------- */
+
+function SearchIcon(): JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="2" />
+      <path d="M16 16l4 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function CloseIcon(): JSX.Element {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function PlusIcon(): JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function MinusIcon(): JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M5 12h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function FitIcon(): JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M4 9V5a1 1 0 011-1h4M15 4h4a1 1 0 011 1v4M20 15v4a1 1 0 01-1 1h-4M9 20H5a1 1 0 01-1-1v-4"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
 }
 
 export function GraphView({
@@ -150,6 +202,7 @@ export function GraphView({
 }: GraphViewProps): JSX.Element {
   const [spaceFilter, setSpaceFilter] = useState<string>(initialSpaceId || '')
   const [hideOrphans, setHideOrphans] = useState(false)
+  const [hiddenKinds, setHiddenKinds] = useState<Set<NodeKind>>(() => new Set())
   const [query, setQuery] = useState('')
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [data, setData] = useState<GraphData>({ nodes: [], edges: [] })
@@ -159,6 +212,7 @@ export function GraphView({
   const [view, setView] = useState({ tx: 0, ty: 0, scale: 1 })
   // Manual overrides for dragged node positions.
   const [dragOverrides, setDragOverrides] = useState<Record<string, Vec2>>({})
+  const [draggingId, setDraggingId] = useState<string | null>(null)
 
   const svgRef = useRef<SVGSVGElement | null>(null)
   const dragRef = useRef<
@@ -200,18 +254,37 @@ export function GraphView({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
 
+  // Layout only depends on structural filters; search merely highlights.
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
     const nodes = data.nodes.filter(n => {
       if (hideOrphans && n.degree === 0) return false
-      if (q && !n.title.toLowerCase().includes(q)) return false
+      if (hiddenKinds.has(normalizeKind(n.kind))) return false
       return true
     })
     const ids = new Set(nodes.map(n => n.id))
     const edges = data.edges.filter(e => ids.has(e.source) && ids.has(e.target))
     const basePos = computeForceLayout(nodes, edges)
-    return { nodes, edges, basePos }
-  }, [data, hideOrphans, query])
+    // Hubs: top ~25% by degree get permanent labels on dense graphs.
+    const degrees = nodes.map(n => n.degree).filter(d => d > 0).sort((a, b) => b - a)
+    const hubThreshold = degrees.length ? Math.max(2, degrees[Math.floor(degrees.length * 0.25)] ?? 2) : Infinity
+    return { nodes, edges, basePos, hubThreshold }
+  }, [data, hideOrphans, hiddenKinds])
+
+  const kindCounts = useMemo(() => {
+    const counts: Record<NodeKind, number> = { page: 0, database: 0, row: 0 }
+    for (const n of data.nodes) counts[normalizeKind(n.kind)] += 1
+    return counts
+  }, [data.nodes])
+
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return null
+    const set = new Set<string>()
+    for (const n of filtered.nodes) {
+      if ((n.title || '').toLowerCase().includes(q)) set.add(n.id)
+    }
+    return set
+  }, [query, filtered.nodes])
 
   const getPos = useCallback((id: string): Vec2 => {
     return dragOverrides[id] ?? filtered.basePos.get(id) ?? { x: WIDTH / 2, y: HEIGHT / 2 }
@@ -233,15 +306,57 @@ export function GraphView({
     [hoveredId, filtered.nodes],
   )
 
-  const toSvgScale = (): { sx: number; sy: number } => {
+  /** Convert a client (screen) point to viewBox coordinates. */
+  const clientToSvg = useCallback((clientX: number, clientY: number): Vec2 => {
     const el = svgRef.current
-    if (!el) return { sx: 1, sy: 1 }
+    const ctm = el?.getScreenCTM()
+    if (!el || !ctm) return { x: WIDTH / 2, y: HEIGHT / 2 }
+    const pt = el.createSVGPoint()
+    pt.x = clientX
+    pt.y = clientY
+    const p = pt.matrixTransform(ctm.inverse())
+    return { x: p.x, y: p.y }
+  }, [])
+
+  /** Pixel → viewBox unit factor (uniform because of preserveAspectRatio="meet"). */
+  const pxToSvg = (): number => {
+    const el = svgRef.current
+    if (!el) return 1
     const rect = el.getBoundingClientRect()
-    return {
-      sx: rect.width > 0 ? WIDTH / rect.width : 1,
-      sy: rect.height > 0 ? HEIGHT / rect.height : 1,
-    }
+    if (rect.width <= 0 || rect.height <= 0) return 1
+    return Math.max(WIDTH / rect.width, HEIGHT / rect.height)
   }
+
+  const zoomAt = useCallback((factor: number, anchor?: Vec2) => {
+    setView(v => {
+      const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, v.scale * factor))
+      if (next === v.scale) return v
+      const m = anchor ?? { x: WIDTH / 2, y: HEIGHT / 2 }
+      const k = next / v.scale
+      const cx = WIDTH / 2
+      const cy = HEIGHT / 2
+      return {
+        scale: next,
+        tx: m.x - cx - k * (m.x - v.tx - cx),
+        ty: m.y - cy - k * (m.y - v.ty - cy),
+      }
+    })
+  }, [])
+
+  // Native non-passive wheel listener so preventDefault actually works.
+  const hasCanvas = !loading && filtered.nodes.length > 0
+  useEffect(() => {
+    const el = svgRef.current
+    if (!el || !hasCanvas) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const intensity = Math.min(0.25, Math.abs(e.deltaY) * 0.0025)
+      const factor = e.deltaY < 0 ? 1 + intensity : 1 / (1 + intensity)
+      zoomAt(factor, clientToSvg(e.clientX, e.clientY))
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [hasCanvas, zoomAt, clientToSvg])
 
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return
@@ -277,13 +392,16 @@ export function GraphView({
     if (!drag) return
     const dxPx = e.clientX - drag.startX
     const dyPx = e.clientY - drag.startY
-    if (Math.hypot(dxPx, dyPx) > 3) drag.moved = true
-    const { sx, sy } = toSvgScale()
+    if (!drag.moved && Math.hypot(dxPx, dyPx) > 3) {
+      drag.moved = true
+      if (drag.kind === 'node') setDraggingId(drag.id)
+    }
+    const k = pxToSvg()
     if (drag.kind === 'pan') {
-      setView(v => ({ ...v, tx: drag.origTx + dxPx * sx, ty: drag.origTy + dyPx * sy }))
+      setView(v => ({ ...v, tx: drag.origTx + dxPx * k, ty: drag.origTy + dyPx * k }))
     } else {
-      const nextX = drag.origX + (dxPx * sx) / view.scale
-      const nextY = drag.origY + (dyPx * sy) / view.scale
+      const nextX = drag.origX + (dxPx * k) / view.scale
+      const nextY = drag.origY + (dyPx * k) / view.scale
       setDragOverrides(prev => ({ ...prev, [drag.id]: { x: nextX, y: nextY } }))
     }
   }
@@ -291,6 +409,7 @@ export function GraphView({
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
     const drag = dragRef.current
     dragRef.current = null
+    setDraggingId(null)
     try {
       e.currentTarget.releasePointerCapture(e.pointerId)
     } catch {
@@ -302,38 +421,44 @@ export function GraphView({
     }
   }
 
-  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    e.preventDefault()
-    const factor = e.deltaY < 0 ? 1.12 : 0.89
-    setView(v => ({
-      ...v,
-      scale: Math.max(MIN_SCALE, Math.min(MAX_SCALE, v.scale * factor)),
-    }))
-  }
-
-  const zoomBy = (factor: number) => {
-    setView(v => ({ ...v, scale: Math.max(MIN_SCALE, Math.min(MAX_SCALE, v.scale * factor)) }))
-  }
-
   const resetView = () => {
     setView({ tx: 0, ty: 0, scale: 1 })
     setDragOverrides({})
   }
 
+  const toggleKind = (kind: NodeKind) => {
+    setHiddenKinds(prev => {
+      const next = new Set(prev)
+      if (next.has(kind)) next.delete(kind)
+      else next.add(kind)
+      return next
+    })
+  }
+
+  const focusId = draggingId ?? hoveredId
+  const denseGraph = filtered.nodes.length > 30
+  const zoomedIn = view.scale >= LABEL_ZOOM_THRESHOLD
+  // Keep text at a constant on-screen size regardless of zoom.
+  const labelScale = 1 / Math.max(0.8, Math.min(1.6, view.scale))
+
+  const hasRelation = filtered.edges.some(e => e.kind === 'relation')
+  const kinds: NodeKind[] = ['page', 'database', 'row']
+
   return (
-    <div className="mn-rev-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+    <div className="mn-rev-backdrop mn-graph-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
       <div className="mn-graph-modal" role="dialog" aria-label={t('graph.title')}>
         <div className="mn-graph-head">
           <div className="mn-graph-title-group">
-            <span className="mn-graph-title-dot" aria-hidden="true" />
-            <strong>{t('graph.title')}</strong>
-            <span className="mn-graph-stats-pill">
-              {filtered.nodes.length} {t('graph.nodes')} · {filtered.edges.length} {t('graph.links')}
+            <strong className="mn-graph-title">{t('graph.title')}</strong>
+            <span className="mn-graph-stats">
+              {filtered.nodes.length} {t('graph.nodes')}
+              <span className="mn-graph-stats-dot" aria-hidden="true">·</span>
+              {filtered.edges.length} {t('graph.links')}
             </span>
           </div>
           <div className="mn-graph-controls">
             <div className="mn-graph-search-wrap">
-              <span className="mn-graph-search-ico" aria-hidden="true">⌕</span>
+              <span className="mn-graph-search-ico"><SearchIcon /></span>
               <input
                 type="text"
                 className="mn-graph-search"
@@ -341,6 +466,11 @@ export function GraphView({
                 value={query}
                 onChange={e => setQuery(e.target.value)}
               />
+              {query && (
+                <button type="button" className="mn-graph-search-clear" onClick={() => setQuery('')} aria-label={t('common.close')}>
+                  <CloseIcon />
+                </button>
+              )}
             </div>
             <select
               className="mn-graph-select"
@@ -352,128 +482,108 @@ export function GraphView({
                 <option key={s.id} value={s.id}>{s.icon} {s.name}</option>
               ))}
             </select>
-            <label className={`mn-graph-toggle${hideOrphans ? ' active' : ''}`}>
+            <label className={`mn-graph-switch${hideOrphans ? ' on' : ''}`}>
               <input
                 type="checkbox"
                 checked={hideOrphans}
                 onChange={e => setHideOrphans(e.target.checked)}
               />
+              <span className="mn-graph-switch-track" aria-hidden="true"><span className="mn-graph-switch-thumb" /></span>
               <span>{t('graph.hideOrphans')}</span>
             </label>
-            <button type="button" className="mn-icon-btn" onClick={onClose} title={t('common.close')}>×</button>
+            <button type="button" className="mn-graph-close" onClick={onClose} title={t('common.close')} aria-label={t('common.close')}>
+              <CloseIcon />
+            </button>
           </div>
         </div>
 
         <div className="mn-graph-canvas">
           {loading ? (
-            <div className="mn-rev-empty">{t('common.loading')}</div>
+            <div className="mn-graph-empty">
+              <span className="mn-graph-spinner" aria-hidden="true" />
+              {t('common.loading')}
+            </div>
           ) : filtered.nodes.length === 0 ? (
-            <div className="mn-rev-empty">{t('graph.empty')}</div>
+            <div className="mn-graph-empty">{t('graph.empty')}</div>
           ) : (
             <svg
               ref={svgRef}
-              className="mn-graph-svg"
+              className={`mn-graph-svg${draggingId ? ' dragging' : ''}`}
               viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+              preserveAspectRatio="xMidYMid meet"
               width="100%"
               height="100%"
               onPointerDown={handleCanvasPointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
-              onWheel={handleWheel}
             >
-              <defs>
-                <filter id="mn-graph-glow" x="-60%" y="-60%" width="220%" height="220%">
-                  <feGaussianBlur stdDeviation="4" result="blur" />
-                  <feMerge>
-                    <feMergeNode in="blur" />
-                    <feMergeNode in="SourceGraphic" />
-                  </feMerge>
-                </filter>
-              </defs>
+              <g
+                className="mn-graph-world"
+                transform={`translate(${view.tx} ${view.ty}) translate(${WIDTH / 2} ${HEIGHT / 2}) scale(${view.scale}) translate(${-WIDTH / 2} ${-HEIGHT / 2})`}
+              >
+                {/* Edges */}
+                <g className="mn-graph-edges">
+                  {filtered.edges.map((e, i) => {
+                    const a = getPos(e.source)
+                    const b = getPos(e.target)
+                    const active = focusId !== null && (e.source === focusId || e.target === focusId)
+                    const faded = (focusId !== null && !active) || (matches !== null && !(matches.has(e.source) && matches.has(e.target)))
+                    const cls = [
+                      'mn-graph-edge',
+                      e.kind === 'relation' ? 'relation' : 'link',
+                      active ? 'active' : '',
+                      faded ? 'faded' : '',
+                    ].filter(Boolean).join(' ')
+                    return (
+                      <line
+                        key={`${e.source}-${e.target}-${e.kind}-${i}`}
+                        x1={a.x}
+                        y1={a.y}
+                        x2={b.x}
+                        y2={b.y}
+                        className={cls}
+                        strokeWidth={(active ? 1.6 : 1) / Math.sqrt(view.scale)}
+                      />
+                    )
+                  })}
+                </g>
 
-              <g transform={`translate(${view.tx} ${view.ty}) translate(${WIDTH / 2} ${HEIGHT / 2}) scale(${view.scale}) translate(${-WIDTH / 2} ${-HEIGHT / 2})`}>
-                {/* Curved edges */}
-                {filtered.edges.map((e, i) => {
-                  const a = getPos(e.source)
-                  const b = getPos(e.target)
-                  const active = hoveredId !== null && (e.source === hoveredId || e.target === hoveredId)
-                  const stroke = active
-                    ? (e.kind === 'relation' ? '#8b5cf6' : '#4f46e5')
-                    : (e.kind === 'relation' ? '#8b5cf6' : '#94a3b8')
-                  return (
-                    <path
-                      key={`${e.source}-${e.target}-${e.kind}-${i}`}
-                      d={curvedEdgePath(a, b, i)}
-                      fill="none"
-                      stroke={stroke}
-                      strokeDasharray={e.kind === 'relation' ? '5 4' : undefined}
-                      strokeWidth={active ? 2.4 : 1.3}
-                      strokeOpacity={hoveredId ? (active ? 0.92 : 0.12) : 0.48}
-                      strokeLinecap="round"
-                    />
-                  )
-                })}
-
-                {/* Nodes with glow halo & pill labels */}
+                {/* Nodes */}
                 {filtered.nodes.map(n => {
                   const p = getPos(n.id)
-                  const r = Math.min(18, 7.5 + Math.sqrt(n.degree) * 2.8)
-                  const isHovered = hoveredId === n.id
-                  const dimmed = hoveredId !== null && !neighbors.has(n.id)
+                  const r = nodeRadius(n.degree)
+                  const isFocus = focusId === n.id
+                  const isNeighbor = focusId !== null && neighbors.has(n.id)
+                  const isMatch = matches?.has(n.id) ?? false
+                  const dimmed = (focusId !== null && !neighbors.has(n.id)) || (matches !== null && !isMatch && !isFocus)
                   const fill = nodeColor(n.kind)
-                  const shortTitle = n.title.length > 18 ? `${n.title.slice(0, 17)}…` : n.title
-                  const labelW = estimateLabelWidth(shortTitle)
-                  const showLabel = isHovered || (hoveredId !== null && neighbors.has(n.id)) || filtered.nodes.length <= 36 || n.degree > 0
+                  const showLabel = isFocus
+                    || isNeighbor
+                    || isMatch
+                    || (!dimmed && (!denseGraph || zoomedIn || n.degree >= filtered.hubThreshold))
 
                   return (
                     <g
                       key={n.id}
-                      className="mn-graph-node"
-                      style={{ opacity: dimmed ? 0.2 : 1 }}
+                      className={`mn-graph-node${isFocus ? ' focus' : ''}${dimmed ? ' dimmed' : ''}`}
                       onPointerDown={(e) => handleNodePointerDown(e, n)}
                       onMouseEnter={() => setHoveredId(n.id)}
                       onMouseLeave={() => setHoveredId(prev => (prev === n.id ? null : prev))}
                     >
-                      {isHovered && (
-                        <circle
-                          cx={p.x}
-                          cy={p.y}
-                          r={r + 8}
-                          fill={fill}
-                          fillOpacity="0.22"
-                        />
-                      )}
-                      <circle
-                        cx={p.x}
-                        cy={p.y}
-                        r={isHovered ? r + 2 : r}
-                        fill={fill}
-                        stroke="var(--dsw-alias-bg-base, #ffffff)"
-                        strokeWidth={isHovered ? 2.5 : 2}
-                        filter={isHovered ? 'url(#mn-graph-glow)' : undefined}
-                      />
+                      <circle className="mn-graph-node-halo" cx={p.x} cy={p.y} r={r + (isFocus || isMatch ? 7 : 0)} fill={fill} />
+                      <circle className="mn-graph-node-dot" cx={p.x} cy={p.y} r={isFocus ? r + 1.5 : r} fill={fill} />
                       {showLabel && (
-                        <g pointerEvents="none">
-                          <rect
-                            x={p.x - labelW / 2}
-                            y={p.y + r + 5}
-                            width={labelW}
-                            height={19}
-                            rx={9.5}
-                            className={`mn-graph-label-bg${isHovered ? ' hovered' : ''}`}
-                          />
-                          <text
-                            x={p.x}
-                            y={p.y + r + 18}
-                            textAnchor="middle"
-                            fontSize="11"
-                            fontWeight={isHovered ? '600' : '500'}
-                            className="mn-graph-label-text"
-                          >
-                            {shortTitle}
-                          </text>
-                        </g>
+                        <text
+                          className={`mn-graph-label${isFocus ? ' focus' : ''}`}
+                          x={p.x}
+                          y={p.y + r + 6 + 10 * labelScale}
+                          textAnchor="middle"
+                          fontSize={11.5 * labelScale}
+                          pointerEvents="none"
+                        >
+                          {truncate(n.title, isFocus ? 40 : 20)}
+                        </text>
                       )}
                     </g>
                   )
@@ -482,48 +592,58 @@ export function GraphView({
             </svg>
           )}
 
-          {/* Floating Legend (bottom-left) */}
+          {/* Legend (bottom-left): click a kind to show / hide it */}
           <div className="mn-graph-legend">
-            <span className="mn-graph-legend-item">
-              <i style={{ background: '#10b981' }} /> Page
-            </span>
-            <span className="mn-graph-legend-item">
-              <i style={{ background: '#6366f1' }} /> Database
-            </span>
-            <span className="mn-graph-legend-item">
-              <i style={{ background: '#0ea5e9' }} /> Row
-            </span>
-            <span className="mn-graph-legend-sep" />
-            <span className="mn-graph-legend-item">
-              <b className="mn-graph-legend-line solid" /> Link
-            </span>
-            <span className="mn-graph-legend-item">
-              <b className="mn-graph-legend-line dashed" /> Relation
-            </span>
+            {kinds.filter(k => kindCounts[k] > 0).map(k => (
+              <button
+                key={k}
+                type="button"
+                className={`mn-graph-legend-item${hiddenKinds.has(k) ? ' off' : ''}`}
+                onClick={() => toggleKind(k)}
+                aria-pressed={!hiddenKinds.has(k)}
+              >
+                <i style={{ background: KIND_COLORS[k] }} />
+                {t(kindLabelKey(k))}
+                <span className="mn-graph-legend-count">{kindCounts[k]}</span>
+              </button>
+            ))}
+            {hasRelation && (
+              <>
+                <span className="mn-graph-legend-sep" />
+                <span className="mn-graph-legend-item static">
+                  <b className="mn-graph-legend-line solid" /> {t('graph.edgeLink')}
+                </span>
+                <span className="mn-graph-legend-item static">
+                  <b className="mn-graph-legend-line dashed" /> {t('graph.edgeRelation')}
+                </span>
+              </>
+            )}
           </div>
 
-          {/* Hover Detail Card (top-left) */}
-          {hoveredNode && (
+          {/* Hover detail card (top-left) */}
+          {hoveredNode && !draggingId && (
             <div className="mn-graph-tooltip">
               <div className="mn-graph-tooltip-title">
-                <span>{hoveredNode.icon || (hoveredNode.kind === 'database' ? '📊' : '📄')}</span>
-                <span>{hoveredNode.title}</span>
+                <span className="mn-graph-tooltip-icon">{hoveredNode.icon || (hoveredNode.kind === 'database' ? '📊' : '📄')}</span>
+                <span className="mn-graph-tooltip-text">{hoveredNode.title || 'Untitled'}</span>
               </div>
               <div className="mn-graph-tooltip-meta">
-                <span>{nodeKindLabel(hoveredNode.kind)}</span>
-                <span>·</span>
-                <span>{hoveredNode.spaceName}</span>
-                <span>·</span>
-                <span>{hoveredNode.degree} {t('graph.links')}</span>
+                <span className="mn-graph-chip">
+                  <i style={{ background: nodeColor(hoveredNode.kind) }} />
+                  {t(kindLabelKey(normalizeKind(hoveredNode.kind)))}
+                </span>
+                {hoveredNode.spaceName && <span className="mn-graph-chip">{hoveredNode.spaceName}</span>}
+                <span className="mn-graph-chip">{hoveredNode.degree} {t('graph.links')}</span>
               </div>
+              <div className="mn-graph-tooltip-hint">{t('graph.openHint')}</div>
             </div>
           )}
 
-          {/* Floating Zoom Controls (bottom-right) */}
+          {/* Zoom controls (bottom-right) */}
           <div className="mn-graph-zoom">
-            <button type="button" onClick={() => zoomBy(1.2)} title="Zoom in">+</button>
-            <button type="button" onClick={() => zoomBy(0.83)} title="Zoom out">−</button>
-            <button type="button" onClick={resetView} title="Reset view">⟲</button>
+            <button type="button" onClick={() => zoomAt(1.25)} title={t('graph.zoomIn')} aria-label={t('graph.zoomIn')}><PlusIcon /></button>
+            <button type="button" onClick={() => zoomAt(0.8)} title={t('graph.zoomOut')} aria-label={t('graph.zoomOut')}><MinusIcon /></button>
+            <button type="button" onClick={resetView} title={t('graph.fit')} aria-label={t('graph.fit')}><FitIcon /></button>
           </div>
         </div>
       </div>
