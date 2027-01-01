@@ -1483,12 +1483,6 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
             </DatabaseEmbedProvider>
           </div>
 
-          <div className="mn-word-stats">
-            <span>{t('editor.wordCount', { count: wordStats.words })}</span>
-            <span>·</span>
-            <span>{t('editor.readTime', { minutes: wordStats.minutes })}</span>
-          </div>
-
           {/* Collapsible Backlinks Footer */}
           <section className="mn-backlinks">
             <button
@@ -1523,6 +1517,22 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
           </section>
         </div>
       </div>
+
+      {/* Always-visible Bottom Status Bar */}
+      {!hideTopbar && (
+        <footer className="mn-editor-statusbar" aria-live="polite">
+          <div className="mn-statusbar-left">
+            {isLocked && (
+              <span className="mn-statusbar-pill">🔒 {t('page.lock')}</span>
+            )}
+          </div>
+          <div className="mn-word-stats">
+            <span>{t('editor.wordCount', { count: wordStats.words })}</span>
+            <span className="mn-word-stats-sep">·</span>
+            <span>{t('editor.readTime', { minutes: wordStats.minutes })}</span>
+          </div>
+        </footer>
+      )}
 
       {/* Inline AI Assistant Panel (/ai & selection bubble) */}
       {aiPanel && editor && (
