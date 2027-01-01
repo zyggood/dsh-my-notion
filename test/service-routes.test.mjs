@@ -47,9 +47,9 @@ async function post(routePath, body = {}) {
 }
 
 describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
-  it('registers every required route path (58 total)', () => {
+  it('registers every required route path (63 total)', () => {
     const routes = Object.values(ROUTES)
-    assert.equal(routes.length, 58, `expected 58 routes, got ${routes.length}`)
+    assert.equal(routes.length, 63, `expected 63 routes, got ${routes.length}`)
     for (const route of routes) {
       assert.ok(byPath.has(route), `route not registered: ${route}`)
     }
@@ -542,5 +542,63 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     assert.equal(badDlg.res.status, 400)
     assert.equal(badDlg.json.ok, false)
     assert.equal(badDlg.json.error.code, 'bad-request')
+  })
+
+  it('handles local Markdown routes (create-folder, rescan, stat, upload, local-asset)', async () => {
+    const vaultDir = path.join(tmpDir, 'md-vault')
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(vaultDir, { recursive: true })
+    writeFileSync(path.join(vaultDir, 'intro.md'), '# Intro\n\nHello local.\n', 'utf8')
+
+    const created = await post(ROUTES.spacesCreate, {
+      name: 'Local Docs',
+      storageKind: 'local_markdown',
+      localRootPath: vaultDir,
+    })
+    assert.equal(created.res.status, 200)
+    assert.equal(created.json.ok, true)
+    assert.equal(created.json.value.storageKind, 'local_markdown')
+    const spaceId = created.json.value.id
+
+    const rescanned = await post(ROUTES.localRescan, { spaceId })
+    assert.equal(rescanned.res.status, 200)
+    assert.equal(rescanned.json.ok, true)
+    const intro = rescanned.json.value.pages.find(p => p.title === 'intro')
+    assert.ok(intro)
+
+    const folderRes = await post(ROUTES.localCreateFolder, { spaceId, name: 'guides' })
+    assert.equal(folderRes.res.status, 200)
+    assert.equal(folderRes.json.ok, true)
+    assert.equal(folderRes.json.value.page.kind, 'folder')
+
+    const statRes = await post(ROUTES.localStat, { id: intro.id })
+    assert.equal(statRes.res.status, 200)
+    assert.equal(statRes.json.value.exists, true)
+    assert.ok(typeof statRes.json.value.hash === 'string' && statRes.json.value.hash.length === 64)
+
+    const svgBytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"></svg>', 'utf8')
+    const uploadDef = byPath.get(ROUTES.localUpload)
+    const uploadRes = await uploadDef.fetch(new Request(
+      `http://localhost${ROUTES.localUpload}?spaceId=${encodeURIComponent(spaceId)}&pageId=${encodeURIComponent(intro.id)}&filename=dot.svg&mimeType=image%2Fsvg%2Bxml`,
+      { method: 'POST', headers: { 'content-type': 'image/svg+xml' }, body: svgBytes },
+    ))
+    const uploadJson = await uploadRes.json()
+    assert.equal(uploadRes.status, 200)
+    assert.equal(uploadJson.ok, true)
+    assert.equal(uploadJson.value.relativePath, './assets/dot.svg')
+
+    const assetDef = byPath.get(ROUTES.localAsset)
+    const assetRes = await assetDef.fetch(new Request(`http://localhost${uploadJson.value.url}`, { method: 'GET' }))
+    assert.equal(assetRes.status, 200)
+    assert.equal(assetRes.headers.get('x-content-type-options'), 'nosniff')
+    assert.ok(assetRes.headers.get('content-security-policy')?.includes("default-src 'none'"))
+    assert.deepEqual(Buffer.from(await assetRes.arrayBuffer()), svgBytes)
+
+    // Traversal must be rejected.
+    const badAsset = await assetDef.fetch(new Request(
+      `http://localhost${ROUTES.localAsset}?spaceId=${encodeURIComponent(spaceId)}&path=${encodeURIComponent('../workspace.sqlite')}`,
+      { method: 'GET' },
+    ))
+    assert.equal(badAsset.status, 400)
   })
 })

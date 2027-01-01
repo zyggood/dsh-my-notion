@@ -25,7 +25,7 @@ import TextStyle from '@tiptap/extension-text-style'
 import Underline from '@tiptap/extension-underline'
 import StarterKit from '@tiptap/starter-kit'
 
-import { looksLikeMarkdown, markdownToDoc } from '../../shared/markdown-doc.js'
+import { looksLikeMarkdown, markdownToDoc, parseFrontmatter } from '../../shared/markdown-doc.js'
 import { notionApi } from '../api'
 import { sanitizeSuggestedFilename, saveFileWithNativeDialog } from '../lib/native-save'
 import {
@@ -110,6 +110,27 @@ import { EditorTableToolbar } from './editor/EditorTableToolbar'
 import { EditorTopbar } from './editor/EditorTopbar'
 import { EditorTriggerMenu } from './editor/EditorTriggerMenu'
 
+const EDITOR_MODE_KEY = 'dsh-my-notion.editor-mode'
+type EditorMode = 'rich' | 'source' | 'split'
+
+function readInitialEditorMode(): EditorMode {
+  try {
+    const val = typeof localStorage !== 'undefined' ? localStorage.getItem(EDITOR_MODE_KEY) : null
+    if (val === 'source' || val === 'split' || val === 'rich') return val
+  } catch {
+    // Ignore storage unavailability.
+  }
+  return 'rich'
+}
+
+function writeEditorMode(mode: EditorMode): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(EDITOR_MODE_KEY, mode)
+  } catch {
+    // Ignore storage unavailability.
+  }
+}
+
 interface NotionEditorProps {
   t: TFn
   bundle: PageBundle
@@ -142,12 +163,21 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   } = props
 
   const page = bundle.page
+  const isLocalMarkdown = page.storageKind === 'local_markdown'
   const [title, setTitle] = useState(page.title)
   const [icon, setIcon] = useState<string | null>(page.icon)
   const [cover, setCover] = useState<string | null>(page.cover)
   const [isFavorite, setIsFavorite] = useState(page.isFavorite)
   const [isFullWidth, setIsFullWidth] = useState(page.isFullWidth)
   const [isLocked, setIsLocked] = useState(Boolean(page.isLocked))
+  const [editorMode, setEditorMode] = useState<EditorMode>(() => readInitialEditorMode())
+  const [rawMarkdown, setRawMarkdown] = useState<string>(page.rawMarkdown ?? '')
+  const [frontmatterOpen, setFrontmatterOpen] = useState(false)
+  const [externalConflict, setExternalConflict] = useState<{
+    diskHash: string
+    diskMarkdown?: string
+    diskMtimeMs?: number
+  } | null>(null)
   const [outlineOpen, setOutlineOpen] = useState(false)
   const [revisionsOpen, setRevisionsOpen] = useState(false)
   const [fileAccept, setFileAccept] = useState<string>('')
@@ -196,11 +226,18 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const leaveTimerRef = useRef<number | null>(null)
 
   const editorWrapRef = useRef<HTMLDivElement | null>(null)
+  const sourceTextareaRef = useRef<HTMLTextAreaElement | null>(null)
   const titleInputRef = useRef<HTMLInputElement | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const coverInputRef = useRef<HTMLInputElement | null>(null)
   const pageIdRef = useRef(page.id)
+  const isLocalRef = useRef(isLocalMarkdown)
+  const spaceIdRef = useRef(page.spaceId)
+  const lastKnownHashRef = useRef<string | null>(page.localHash ?? null)
+  const editorModeRef = useRef<EditorMode>(editorMode)
+  const splitPreviewTimerRef = useRef<number | null>(null)
+  const savingRef = useRef(false)
   const isComposingRef = useRef(false)
   const saveTimerRef = useRef<number | null>(null)
   const pendingPatchRef = useRef<Record<string, unknown>>({})
@@ -212,6 +249,9 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const tRef = useRef(t)
   const allPagesRef = useRef(allPages)
 
+  isLocalRef.current = isLocalMarkdown
+  spaceIdRef.current = page.spaceId
+  editorModeRef.current = editorMode
   onNavigateRef.current = onNavigatePage
   onPageSavedRef.current = onPageSaved
   onOpenRowRef.current = onOpenRow
@@ -227,8 +267,12 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
 
   const filteredSlash: SlashCommandItem[] = useMemo(() => {
     if (triggerMenu?.kind !== 'slash') return []
-    return filterSlashCommands(triggerMenu.query, t)
-  }, [triggerMenu, t])
+    const list = filterSlashCommands(triggerMenu.query, t)
+    if (isLocalMarkdown) {
+      return list.filter(cmd => cmd.id !== 'database' && cmd.id !== 'linkedDatabase')
+    }
+    return list
+  }, [triggerMenu, t, isLocalMarkdown])
 
   const filteredPages: PageMeta[] = useMemo(() => {
     if (triggerMenu?.kind !== 'pageLink') return []
@@ -243,7 +287,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   filteredSlashRef.current = filteredSlash
   filteredPagesRef.current = filteredPages
 
-  const flushSave = useCallback(async (overridePageId?: string) => {
+  const flushSave = useCallback(async (overridePageId?: string, opts?: { force?: boolean }) => {
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
@@ -252,10 +296,45 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     const patch = { ...pendingPatchRef.current }
     if (Object.keys(patch).length === 0) return
     pendingPatchRef.current = {}
+    savingRef.current = true
     setSaveStatus('saving')
     try {
-      const saved = await notionApi.savePage({ id: targetId, ...patch })
+      const payload = {
+        id: targetId,
+        ...patch,
+        ...(isLocalRef.current && lastKnownHashRef.current && !opts?.force
+          ? { expectedHash: lastKnownHashRef.current }
+          : {}),
+        ...(opts?.force ? { force: true } : {}),
+      }
+      const res = await notionApi.savePageEnvelope(payload)
+      if (!res.ok) {
+        pendingPatchRef.current = { ...patch, ...pendingPatchRef.current }
+        if (res.error.code === 'conflict' && pageIdRef.current === targetId) {
+          setExternalConflict({
+            diskHash: res.error.diskHash || '',
+            diskMarkdown: res.error.diskMarkdown,
+            diskMtimeMs: res.error.diskMtimeMs,
+          })
+        }
+        if (pageIdRef.current === targetId) {
+          setSaveStatus('error')
+        }
+        return
+      }
+      const saved = res.value
+      const nextId = saved.page.id
       if (pageIdRef.current === targetId) {
+        if (nextId !== targetId) {
+          pageIdRef.current = nextId
+        }
+        if (saved.page.localHash) {
+          lastKnownHashRef.current = saved.page.localHash
+        }
+        if (typeof saved.page.rawMarkdown === 'string' && !('rawMarkdown' in pendingPatchRef.current)) {
+          setRawMarkdown(saved.page.rawMarkdown)
+        }
+        setExternalConflict(null)
         setBacklinks(saved.backlinks)
         setSaveStatus(Object.keys(pendingPatchRef.current).length > 0 ? 'dirty' : 'saved')
       }
@@ -266,6 +345,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       if (pageIdRef.current === targetId) {
         setSaveStatus('error')
       }
+    } finally {
+      savingRef.current = false
     }
   }, [])
 
@@ -288,7 +369,9 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
 
   const uploadAndInsertImage = useCallback(async (editorInstance: Editor, file: File) => {
     try {
-      const result = await notionApi.uploadImage(file, file.name)
+      const result = isLocalRef.current
+        ? await notionApi.uploadLocalAsset(spaceIdRef.current, pageIdRef.current, file, file.name)
+        : await notionApi.uploadImage(file, file.name)
       editorInstance.chain().focus().setImage({ src: result.url, alt: file.name || '' }).run()
       scheduleSave({ contentJson: editorInstance.getJSON() })
     } catch (err) {
@@ -638,6 +721,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     if (pageIdRef.current !== page.id) {
       void flushSave(pageIdRef.current)
       pageIdRef.current = page.id
+      lastKnownHashRef.current = page.localHash ?? null
       pendingPatchRef.current = {}
       setTitle(page.title)
       setIcon(page.icon)
@@ -645,6 +729,9 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       setIsFavorite(page.isFavorite)
       setIsFullWidth(page.isFullWidth)
       setIsLocked(Boolean(page.isLocked))
+      setRawMarkdown(page.rawMarkdown ?? '')
+      setExternalConflict(null)
+      setFrontmatterOpen(false)
       setBacklinks(bundle.backlinks)
       setBreadcrumbs(bundle.breadcrumbs)
       setSaveStatus('saved')
@@ -657,17 +744,27 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       if (editor) {
         editor.commands.setContent(page.contentJson, false)
       }
+      if (!isLocalMarkdown && (editorModeRef.current === 'source' || editorModeRef.current === 'split')) {
+        void notionApi.exportMarkdown(page.id)
+          .then((res) => {
+            if (pageIdRef.current === page.id) setRawMarkdown(res.markdown)
+          })
+          .catch(() => {})
+      }
     } else {
       setBreadcrumbs(bundle.breadcrumbs)
       setBacklinks(bundle.backlinks)
+      if (page.localHash && Object.keys(pendingPatchRef.current).length === 0) {
+        lastKnownHashRef.current = page.localHash
+      }
     }
-  }, [bundle, page, editor, flushSave])
+  }, [bundle, page, editor, flushSave, isLocalMarkdown])
 
-  // Enforce read-only lock mode in TipTap.
+  // Enforce read-only lock mode (and split preview read-only) in TipTap.
   useEffect(() => {
     if (!editor) return
-    editor.setEditable(!isLocked)
-  }, [editor, isLocked])
+    editor.setEditable(!isLocked && editorMode === 'rich')
+  }, [editor, isLocked, editorMode])
 
   const recomputeWordStats = useCallback((ed: Editor | null) => {
     if (!ed) return
@@ -678,6 +775,240 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     const minutes = Math.max(1, Math.ceil(cjk / 350 + latin / 200))
     setWordStats({ words: total, minutes })
   }, [])
+
+  const localRelPathRef = useRef<string | null>(page.localRelPath ?? null)
+  localRelPathRef.current = page.localRelPath ?? null
+
+  const resolveImageLocal = useCallback((src: string): string | undefined => {
+    if (typeof src !== 'string') return undefined
+    const trimmed = src.trim()
+    if (!trimmed) return undefined
+    if (/^(?:[a-zA-Z][a-zA-Z\d+.-]*:|\/\/|\/api\/)/.test(trimmed)) return undefined
+    const clean = trimmed.split(/[?#]/, 1)[0].replace(/\\/g, '/')
+    if (!clean) return undefined
+    const relFile = localRelPathRef.current || ''
+    const slashIdx = relFile.lastIndexOf('/')
+    const baseDir = slashIdx >= 0 ? relFile.slice(0, slashIdx) : ''
+    const combined = clean.startsWith('/')
+      ? clean.replace(/^\/+/, '')
+      : (baseDir ? `${baseDir}/${clean}` : clean)
+    const parts: string[] = []
+    for (const seg of combined.split('/')) {
+      if (!seg || seg === '.') continue
+      if (seg === '..') {
+        if (parts.length === 0) return undefined
+        parts.pop()
+      } else {
+        parts.push(seg)
+      }
+    }
+    if (parts.length === 0) return undefined
+    const normalized = parts.join('/')
+    return `/api/dsh-my-notion/local-asset?spaceId=${encodeURIComponent(spaceIdRef.current)}&path=${encodeURIComponent(normalized)}`
+  }, [])
+
+  const resolvePageLinkLocal = useCallback((targetTitle: string) => {
+    const key = targetTitle.trim().toLowerCase()
+    const hit = allPagesRef.current.find(
+      p => !p.isTrashed && p.spaceId === spaceIdRef.current && (p.title || '').trim().toLowerCase() === key,
+    )
+    return hit ? { pageId: hit.id, title: hit.title } : null
+  }, [])
+
+  const applyRawToEditor = useCallback((md: string) => {
+    if (!editor) return
+    const body = isLocalRef.current ? parseFrontmatter(md).body : md
+    const parsed = markdownToDoc(body, {
+      resolveImage: isLocalRef.current ? resolveImageLocal : undefined,
+      resolvePageLink: resolvePageLinkLocal,
+    })
+    editor.commands.setContent(parsed, false)
+    recomputeWordStats(editor)
+  }, [editor, resolveImageLocal, resolvePageLinkLocal, recomputeWordStats])
+
+  const handleReloadFromDisk = useCallback(async () => {
+    if (!isLocalRef.current) return
+    try {
+      const fresh = await notionApi.getPage(pageIdRef.current)
+      pendingPatchRef.current = {}
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+      }
+      lastKnownHashRef.current = fresh.page.localHash ?? null
+      setRawMarkdown(fresh.page.rawMarkdown ?? '')
+      setTitle(fresh.page.title)
+      setBacklinks(fresh.backlinks)
+      setBreadcrumbs(fresh.breadcrumbs)
+      setExternalConflict(null)
+      setSaveStatus('saved')
+      if (editor) {
+        editor.commands.setContent(fresh.page.contentJson, false)
+        recomputeWordStats(editor)
+      }
+      onPageSavedRef.current(fresh.page, fresh.backlinks)
+      onToastRef.current(tRef.current('local.reloadedFromDisk'))
+    } catch {
+      onToastRef.current(tRef.current('common.error'))
+    }
+  }, [editor])
+
+  const handleForceOverwriteDisk = useCallback(async () => {
+    setExternalConflict(null)
+    await flushSave(pageIdRef.current, { force: true })
+  }, [flushSave])
+
+  const handleChangeEditorMode = useCallback(async (nextMode: EditorMode) => {
+    const prevMode = editorModeRef.current
+    if (nextMode === prevMode) return
+    if (Object.keys(pendingPatchRef.current).length > 0) {
+      await flushSave(pageIdRef.current)
+    }
+    if (nextMode === 'source' || nextMode === 'split') {
+      if (prevMode === 'rich') {
+        if (isLocalRef.current) {
+          try {
+            const fresh = await notionApi.getPage(pageIdRef.current)
+            lastKnownHashRef.current = fresh.page.localHash ?? lastKnownHashRef.current
+            setRawMarkdown(fresh.page.rawMarkdown ?? '')
+          } catch {
+            // Keep existing rawMarkdown.
+          }
+        } else {
+          try {
+            const exported = await notionApi.exportMarkdown(pageIdRef.current)
+            setRawMarkdown(exported.markdown)
+          } catch {
+            onToastRef.current(tRef.current('common.error'))
+          }
+        }
+      }
+    } else if (nextMode === 'rich' && (prevMode === 'source' || prevMode === 'split')) {
+      if (isLocalRef.current) {
+        try {
+          const fresh = await notionApi.getPage(pageIdRef.current)
+          lastKnownHashRef.current = fresh.page.localHash ?? lastKnownHashRef.current
+          setRawMarkdown(fresh.page.rawMarkdown ?? '')
+          if (editor) {
+            editor.commands.setContent(fresh.page.contentJson, false)
+            recomputeWordStats(editor)
+          }
+        } catch {
+          applyRawToEditor(rawMarkdown)
+        }
+      } else {
+        applyRawToEditor(rawMarkdown)
+      }
+    }
+    setEditorMode(nextMode)
+    writeEditorMode(nextMode)
+  }, [flushSave, editor, applyRawToEditor, rawMarkdown])
+
+  // Keyboard shortcut: Cmd/Ctrl+Shift+M cycles Rich -> Source -> Split -> Rich.
+  useEffect(() => {
+    if (hideTopbar) return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault()
+        const order: EditorMode[] = ['rich', 'source', 'split']
+        const next = order[(order.indexOf(editorModeRef.current) + 1) % order.length]
+        void handleChangeEditorMode(next)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [hideTopbar, handleChangeEditorMode])
+
+  // Live external-change polling for local Markdown files (4s + focus + visibilitychange).
+  useEffect(() => {
+    if (!isLocalMarkdown || hideTopbar) return
+    const checkDisk = async () => {
+      if (savingRef.current || document.visibilityState === 'hidden') return
+      const targetId = pageIdRef.current
+      if (!targetId) return
+      try {
+        const st = await notionApi.localStat(targetId)
+        if (!st.exists || !st.hash || !lastKnownHashRef.current) return
+        if (st.hash === lastKnownHashRef.current) return
+        if (Object.keys(pendingPatchRef.current).length === 0 && !savingRef.current) {
+          const fresh = await notionApi.getPage(targetId)
+          if (pageIdRef.current !== targetId || Object.keys(pendingPatchRef.current).length > 0) return
+          lastKnownHashRef.current = fresh.page.localHash ?? st.hash
+          setRawMarkdown(fresh.page.rawMarkdown ?? '')
+          setBacklinks(fresh.backlinks)
+          if (editor) {
+            editor.commands.setContent(fresh.page.contentJson, false)
+            recomputeWordStats(editor)
+          }
+          onPageSavedRef.current(fresh.page, fresh.backlinks)
+          onToastRef.current(tRef.current('local.syncedFromDisk'))
+        } else {
+          setExternalConflict({ diskHash: st.hash, diskMtimeMs: st.mtimeMs })
+        }
+      } catch {
+        // Ignore transient polling failures.
+      }
+    }
+    const timer = window.setInterval(() => { void checkDisk() }, 4000)
+    const onFocus = () => { void checkDisk() }
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void checkDisk()
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [isLocalMarkdown, hideTopbar, editor])
+
+  const handleSourceChange = useCallback((nextVal: string) => {
+    setRawMarkdown(nextVal)
+    if (isLocalRef.current) {
+      scheduleSave({ rawMarkdown: nextVal })
+    } else {
+      const parsed = markdownToDoc(nextVal, { resolvePageLink: resolvePageLinkLocal })
+      scheduleSave({ contentJson: parsed })
+    }
+    if (editorModeRef.current === 'split' && editor) {
+      if (splitPreviewTimerRef.current !== null) {
+        window.clearTimeout(splitPreviewTimerRef.current)
+      }
+      splitPreviewTimerRef.current = window.setTimeout(() => {
+        splitPreviewTimerRef.current = null
+        applyRawToEditor(nextVal)
+      }, 180)
+    }
+  }, [scheduleSave, resolvePageLinkLocal, editor, applyRawToEditor])
+
+  const insertTextAtCursor = useCallback((el: HTMLTextAreaElement, snippet: string) => {
+    const start = el.selectionStart ?? el.value.length
+    const end = el.selectionEnd ?? el.value.length
+    const next = `${el.value.slice(0, start)}${snippet}${el.value.slice(end)}`
+    handleSourceChange(next)
+    window.requestAnimationFrame(() => {
+      el.focus()
+      const pos = start + snippet.length
+      el.setSelectionRange(pos, pos)
+    })
+  }, [handleSourceChange])
+
+  const handleSourceImageFiles = useCallback(async (el: HTMLTextAreaElement, files: File[]) => {
+    for (const file of files) {
+      try {
+        if (isLocalRef.current) {
+          const res = await notionApi.uploadLocalAsset(spaceIdRef.current, pageIdRef.current, file, file.name)
+          insertTextAtCursor(el, `![${file.name || 'image'}](${res.relativePath})`)
+        } else {
+          const res = await notionApi.uploadImage(file, file.name)
+          insertTextAtCursor(el, `![${file.name || 'image'}](${res.url})`)
+        }
+      } catch (err) {
+        onToastRef.current(err instanceof Error ? err.message : tRef.current('block.imageUploadFailed'))
+      }
+    }
+  }, [insertTextAtCursor])
 
   // CJK-aware word & reading time stats.
   useEffect(() => {
@@ -692,7 +1023,9 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
 
   const uploadAndInsertFile = useCallback(async (ed: Editor, file: File) => {
     try {
-      const res = await notionApi.uploadFile(file)
+      const res = isLocalRef.current
+        ? await notionApi.uploadLocalAsset(spaceIdRef.current, pageIdRef.current, file, file.name)
+        : await notionApi.uploadFile(file)
       ed.chain().focus().insertContent({
         type: 'fileAttachment',
         attrs: {
@@ -1237,7 +1570,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     }
   }
 
-  const coverStyle = resolveCoverStyle(cover)
+  const coverStyle = isLocalMarkdown ? null : resolveCoverStyle(cover)
 
   const saveLabel = saveStatus === 'saving'
     ? t('page.save.saving')
@@ -1266,6 +1599,11 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
           isFullWidth={isFullWidth}
           isLocked={isLocked}
           outlineOpen={outlineOpen}
+          editorMode={editorMode}
+          onChangeEditorMode={(m) => void handleChangeEditorMode(m)}
+          isLocalMarkdown={isLocalMarkdown}
+          localRelPath={page.localRelPath ?? null}
+          onReloadFromDisk={() => void handleReloadFromDisk()}
           sidebarCollapsed={sidebarCollapsed}
           topbarLeading={topbarLeading}
           topbarExtra={topbarExtra}
@@ -1303,222 +1641,370 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         />
       )}
 
-      {/* Scrollable Page Body */}
-      <div className="mn-scroll-area">
-        {coverStyle && (
-          <EditorCover
-            t={t}
-            coverStyle={coverStyle}
-            coverPickerOpen={coverPickerOpen}
-            coverInputRef={coverInputRef}
-            onToggleCoverPicker={() => setCoverPickerOpen(v => !v)}
-            onSelectCover={(coverId) => {
-              setCover(coverId)
-              setCoverPickerOpen(false)
-              scheduleSave({ cover: coverId }, true)
-            }}
-          />
-        )}
+      {/* External Disk Modification Conflict Banner */}
+      {externalConflict && (
+        <div style={{ padding: '10px 20px 0' }}>
+          <div className="mn-conflict-banner">
+            <span>{t('local.conflictBanner')}</span>
+            <div className="mn-conflict-actions">
+              <button type="button" className="mn-shell-btn" onClick={() => void handleReloadFromDisk()}>
+                {t('local.reloadFromDisk')}
+              </button>
+              <button type="button" className="mn-shell-btn primary" onClick={() => void handleForceOverwriteDisk()}>
+                {t('local.overwriteDisk')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
-        <div className={`mn-page-container${isFullWidth ? ' full-width' : ''}`}>
-          {/* Page Header */}
-          <EditorPageHeader
-            t={t}
-            title={title}
-            icon={icon}
-            cover={cover}
-            isLocked={isLocked}
-            iconPickerOpen={iconPickerOpen}
-            coverPickerOpen={coverPickerOpen}
-            titleInputRef={titleInputRef}
-            coverInputRef={coverInputRef}
-            isComposingRef={isComposingRef}
-            onToggleIconPicker={() => {
-              setCoverPickerOpen(false)
-              setIconPickerOpen(v => !v)
-            }}
-            onToggleCoverPicker={() => {
-              setIconPickerOpen(false)
-              setCoverPickerOpen(v => !v)
-            }}
-            onSelectIcon={(nextIcon) => {
-              setIcon(nextIcon)
-              setIconPickerOpen(false)
-              scheduleSave({ icon: nextIcon }, true)
-            }}
-            onSelectCover={(coverId) => {
-              setCover(coverId)
-              setCoverPickerOpen(false)
-              scheduleSave({ cover: coverId }, true)
-            }}
-            onTitleChange={(next) => {
-              setTitle(next)
-              scheduleSave({ title: next })
-            }}
-            onTitleCommit={(val) => {
-              scheduleSave({ title: val })
-            }}
-            onFocusEditorStart={() => {
-              editor?.commands.focus('start')
-            }}
-          />
-
-          {/* Compact Editable Property Table for full-page database rows */}
-          {bundle.databaseId && !hideTopbar && rowTableProps.length > 0 && (
-            <EditorRowPropsTable
+      {/* Split Mode Body */}
+      {editorMode === 'split' ? (
+        <div className="mn-md-split">
+          <div className="mn-md-split-left">
+            {isLocalMarkdown && page.localRelPath && (
+              <div className="mn-local-path-bar" title={page.localRelPath}>
+                <span>📄</span>
+                <span>{page.localRelPath}</span>
+              </div>
+            )}
+            <textarea
+              ref={sourceTextareaRef}
+              className="mn-md-source-textarea"
+              value={rawMarkdown}
+              spellCheck={false}
+              readOnly={isLocked}
+              placeholder={t('editor.sourcePlaceholder')}
+              onChange={e => handleSourceChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Tab') {
+                  e.preventDefault()
+                  insertTextAtCursor(e.currentTarget, '  ')
+                } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+                  e.preventDefault()
+                  void flushSave(pageIdRef.current)
+                }
+              }}
+              onPaste={(e) => {
+                const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'))
+                if (files.length > 0) {
+                  e.preventDefault()
+                  void handleSourceImageFiles(e.currentTarget, files)
+                }
+              }}
+              onDrop={(e) => {
+                const files = Array.from(e.dataTransfer?.files ?? []).filter(f => f.type.startsWith('image/'))
+                if (files.length > 0) {
+                  e.preventDefault()
+                  void handleSourceImageFiles(e.currentTarget, files)
+                }
+              }}
+            />
+          </div>
+          <div className="mn-md-split-right">
+            <div className="mn-editor-wrap" style={{ paddingLeft: 0, marginLeft: 0 }}>
+              <DatabaseEmbedProvider
+                t={t}
+                onOpenRow={handleOpenRowBridge}
+                onOpenDatabasePage={handleOpenDbPageBridge}
+                availableDatabases={availableDatabases}
+                refreshKey={dbRefreshKey}
+              >
+                <EditorContent editor={editor} />
+              </DatabaseEmbedProvider>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Scrollable Page Body (Rich or Source) */
+        <div className="mn-scroll-area">
+          {coverStyle && (
+            <EditorCover
               t={t}
-              rowTableProps={rowTableProps}
-              rowForPropsTable={rowForPropsTable}
-              rowProps={rowProps}
-              parentDb={parentDb}
-              parentRelTargets={parentRelTargets}
-              onUpdateRowProperty={handleUpdateRowProperty}
-              onCreateRowOption={handleCreateRowOption}
-              onOpenRow={handleOpenRowBridge}
+              coverStyle={coverStyle}
+              coverPickerOpen={coverPickerOpen}
+              coverInputRef={coverInputRef}
+              onToggleCoverPicker={() => setCoverPickerOpen(v => !v)}
+              onSelectCover={(coverId) => {
+                setCover(coverId)
+                setCoverPickerOpen(false)
+                scheduleSave({ cover: coverId }, true)
+              }}
             />
           )}
 
-          {/* Editor Area with Coordinate-Tracked 6-dot Block Handle */}
-          <div
-            ref={editorWrapRef}
-            className="mn-editor-wrap"
-            onMouseEnter={() => {
-              if (leaveTimerRef.current !== null) {
-                window.clearTimeout(leaveTimerRef.current)
-                leaveTimerRef.current = null
-              }
-            }}
-            onMouseMove={(e) => {
-              if (leaveTimerRef.current !== null) {
-                window.clearTimeout(leaveTimerRef.current)
-                leaveTimerRef.current = null
-              }
-              if (!editor || !editorWrapRef.current || draggingBlock) return
-              if ((e.target as HTMLElement | null)?.closest('.mn-block-handle')) return
-              const hit = getTopLevelBlockAtY(editor, editorWrapRef.current, e.clientY)
-              setHoveredBlock(hit)
-            }}
-            onMouseLeave={() => {
-              if (blockMenuPos || draggingBlock) return
-              if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current)
-              leaveTimerRef.current = window.setTimeout(() => {
-                leaveTimerRef.current = null
-                setHoveredBlock(null)
-              }, 180)
-            }}
-          >
-            {hoveredBlock && (
-              <button
-                type="button"
-                className="mn-block-handle"
-                style={{ top: hoveredBlock.top, left: hoveredBlock.left }}
-                title="Drag to move · Click for options"
+          <div className={`mn-page-container${isFullWidth ? ' full-width' : ''}`}>
+            {isLocalMarkdown && page.localRelPath && (
+              <div className="mn-local-path-bar" title={page.localRelPath}>
+                <span>📄</span>
+                <span>{page.localRelPath}</span>
+              </div>
+            )}
+
+            {/* Page Header */}
+            <EditorPageHeader
+              t={t}
+              title={title}
+              icon={icon}
+              cover={isLocalMarkdown ? 'disabled' : cover}
+              isLocked={isLocked}
+              iconPickerOpen={iconPickerOpen}
+              coverPickerOpen={coverPickerOpen}
+              titleInputRef={titleInputRef}
+              coverInputRef={coverInputRef}
+              isComposingRef={isComposingRef}
+              onToggleIconPicker={() => {
+                if (isLocalMarkdown) return
+                setCoverPickerOpen(false)
+                setIconPickerOpen(v => !v)
+              }}
+              onToggleCoverPicker={() => {
+                if (isLocalMarkdown) return
+                setIconPickerOpen(false)
+                setCoverPickerOpen(v => !v)
+              }}
+              onSelectIcon={(nextIcon) => {
+                if (isLocalMarkdown) return
+                setIcon(nextIcon)
+                setIconPickerOpen(false)
+                scheduleSave({ icon: nextIcon }, true)
+              }}
+              onSelectCover={(coverId) => {
+                if (isLocalMarkdown) return
+                setCover(coverId)
+                setCoverPickerOpen(false)
+                scheduleSave({ cover: coverId }, true)
+              }}
+              onTitleChange={(next) => {
+                setTitle(next)
+                scheduleSave({ title: next })
+              }}
+              onTitleCommit={(val) => {
+                scheduleSave({ title: val })
+              }}
+              onFocusEditorStart={() => {
+                if (editorMode === 'source') sourceTextareaRef.current?.focus()
+                else editor?.commands.focus('start')
+              }}
+            />
+
+            {/* Collapsible YAML Frontmatter Card for local Markdown files in Rich mode */}
+            {isLocalMarkdown && editorMode === 'rich' && page.frontmatterRaw && (
+              <div className="mn-frontmatter-box">
+                <div className="mn-frontmatter-head" onClick={() => setFrontmatterOpen(v => !v)}>
+                  <span>{frontmatterOpen ? '▾' : '▸'} YAML Frontmatter</span>
+                  <button
+                    type="button"
+                    className="mn-shell-btn"
+                    style={{ height: 22, padding: '0 8px', fontSize: 11 }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void handleChangeEditorMode('source')
+                    }}
+                  >
+                    {t('local.editInSource')}
+                  </button>
+                </div>
+                {frontmatterOpen && (
+                  <pre className="mn-frontmatter-body">{page.frontmatterRaw.trim()}</pre>
+                )}
+              </div>
+            )}
+
+            {/* Compact Editable Property Table for full-page database rows */}
+            {bundle.databaseId && !hideTopbar && rowTableProps.length > 0 && (
+              <EditorRowPropsTable
+                t={t}
+                rowTableProps={rowTableProps}
+                rowForPropsTable={rowForPropsTable}
+                rowProps={rowProps}
+                parentDb={parentDb}
+                parentRelTargets={parentRelTargets}
+                onUpdateRowProperty={handleUpdateRowProperty}
+                onCreateRowOption={handleCreateRowOption}
+                onOpenRow={handleOpenRowBridge}
+              />
+            )}
+
+            {editorMode === 'source' ? (
+              <div className="mn-md-source-wrap">
+                <textarea
+                  ref={sourceTextareaRef}
+                  className="mn-md-source-textarea"
+                  value={rawMarkdown}
+                  spellCheck={false}
+                  readOnly={isLocked}
+                  placeholder={t('editor.sourcePlaceholder')}
+                  onChange={e => handleSourceChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Tab') {
+                      e.preventDefault()
+                      insertTextAtCursor(e.currentTarget, '  ')
+                    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+                      e.preventDefault()
+                      void flushSave(pageIdRef.current)
+                    }
+                  }}
+                  onPaste={(e) => {
+                    const files = Array.from(e.clipboardData?.files ?? []).filter(f => f.type.startsWith('image/'))
+                    if (files.length > 0) {
+                      e.preventDefault()
+                      void handleSourceImageFiles(e.currentTarget, files)
+                    }
+                  }}
+                  onDrop={(e) => {
+                    const files = Array.from(e.dataTransfer?.files ?? []).filter(f => f.type.startsWith('image/'))
+                    if (files.length > 0) {
+                      e.preventDefault()
+                      void handleSourceImageFiles(e.currentTarget, files)
+                    }
+                  }}
+                />
+              </div>
+            ) : (
+              /* Editor Area with Coordinate-Tracked 6-dot Block Handle */
+              <div
+                ref={editorWrapRef}
+                className="mn-editor-wrap"
                 onMouseEnter={() => {
                   if (leaveTimerRef.current !== null) {
                     window.clearTimeout(leaveTimerRef.current)
                     leaveTimerRef.current = null
                   }
                 }}
-                onMouseMove={() => {
+                onMouseMove={(e) => {
                   if (leaveTimerRef.current !== null) {
                     window.clearTimeout(leaveTimerRef.current)
                     leaveTimerRef.current = null
                   }
+                  if (!editor || !editorWrapRef.current || draggingBlock) return
+                  if ((e.target as HTMLElement | null)?.closest('.mn-block-handle')) return
+                  const hit = getTopLevelBlockAtY(editor, editorWrapRef.current, e.clientY)
+                  setHoveredBlock(hit)
                 }}
-                onMouseDown={(e) => {
-                  if (e.button !== 0) return
-                  e.preventDefault()
-                  didDragRef.current = false
-                  const startY = e.clientY
-                  const block = hoveredBlock
-                  const onFirstMove = (mv: MouseEvent) => {
-                    if (Math.abs(mv.clientY - startY) > 4) {
-                      didDragRef.current = true
-                      cleanup()
-                      setDraggingBlock(block)
-                    }
-                  }
-                  const onUp = () => {
-                    cleanup()
-                  }
-                  const cleanup = () => {
-                    window.removeEventListener('mousemove', onFirstMove)
-                    window.removeEventListener('mouseup', onUp)
-                  }
-                  window.addEventListener('mousemove', onFirstMove)
-                  window.addEventListener('mouseup', onUp)
+                onMouseLeave={() => {
+                  if (blockMenuPos || draggingBlock) return
+                  if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current)
+                  leaveTimerRef.current = window.setTimeout(() => {
+                    leaveTimerRef.current = null
+                    setHoveredBlock(null)
+                  }, 180)
                 }}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  if (didDragRef.current) {
-                    didDragRef.current = false
-                    return
-                  }
-                  const rect = e.currentTarget.getBoundingClientRect()
-                  setBlockMenuPos({ x: rect.left, y: rect.bottom + 4, block: hoveredBlock })
-                }}
-                aria-label="Block menu"
               >
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
-                  <circle cx="4.5" cy="3" r="1.2" />
-                  <circle cx="9.5" cy="3" r="1.2" />
-                  <circle cx="4.5" cy="7" r="1.2" />
-                  <circle cx="9.5" cy="7" r="1.2" />
-                  <circle cx="4.5" cy="11" r="1.2" />
-                  <circle cx="9.5" cy="11" r="1.2" />
-                </svg>
-              </button>
-            )}
-
-            {dropIndicatorTop !== null && (
-              <div className="mn-drop-indicator" style={{ top: dropIndicatorTop }} />
-            )}
-
-            <DatabaseEmbedProvider
-              t={t}
-              onOpenRow={handleOpenRowBridge}
-              onOpenDatabasePage={handleOpenDbPageBridge}
-              availableDatabases={availableDatabases}
-              refreshKey={dbRefreshKey}
-            >
-              <EditorContent editor={editor} />
-            </DatabaseEmbedProvider>
-          </div>
-
-          {/* Collapsible Backlinks Footer */}
-          <section className="mn-backlinks">
-            <button
-              type="button"
-              className="mn-backlinks-toggle"
-              onClick={() => setBacklinksOpen(v => !v)}
-            >
-              <span>{backlinksOpen ? '▾' : '▸'}</span>
-              <span>{t('page.backlinks', { count: backlinks.length })}</span>
-            </button>
-            {backlinksOpen && (
-              <div className="mn-backlinks-list">
-                {backlinks.length === 0 ? (
-                  <div className="mn-tree-empty" style={{ paddingLeft: 4 }}>
-                    {t('page.noBacklinks')}
-                  </div>
-                ) : (
-                  backlinks.map(link => (
-                    <button
-                      key={link.id}
-                      type="button"
-                      className="mn-backlink-item"
-                      onClick={() => onNavigatePage(link.id)}
-                    >
-                      <span>{link.icon || '📄'}</span>
-                      <span>{link.title || t('page.untitled')}</span>
-                    </button>
-                  ))
+                {hoveredBlock && (
+                  <button
+                    type="button"
+                    className="mn-block-handle"
+                    style={{ top: hoveredBlock.top, left: hoveredBlock.left }}
+                    title="Drag to move · Click for options"
+                    onMouseEnter={() => {
+                      if (leaveTimerRef.current !== null) {
+                        window.clearTimeout(leaveTimerRef.current)
+                        leaveTimerRef.current = null
+                      }
+                    }}
+                    onMouseMove={() => {
+                      if (leaveTimerRef.current !== null) {
+                        window.clearTimeout(leaveTimerRef.current)
+                        leaveTimerRef.current = null
+                      }
+                    }}
+                    onMouseDown={(e) => {
+                      if (e.button !== 0) return
+                      e.preventDefault()
+                      didDragRef.current = false
+                      const startY = e.clientY
+                      const block = hoveredBlock
+                      const onFirstMove = (mv: MouseEvent) => {
+                        if (Math.abs(mv.clientY - startY) > 4) {
+                          didDragRef.current = true
+                          cleanup()
+                          setDraggingBlock(block)
+                        }
+                      }
+                      const onUp = () => {
+                        cleanup()
+                      }
+                      const cleanup = () => {
+                        window.removeEventListener('mousemove', onFirstMove)
+                        window.removeEventListener('mouseup', onUp)
+                      }
+                      window.addEventListener('mousemove', onFirstMove)
+                      window.addEventListener('mouseup', onUp)
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (didDragRef.current) {
+                        didDragRef.current = false
+                        return
+                      }
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      setBlockMenuPos({ x: rect.left, y: rect.bottom + 4, block: hoveredBlock })
+                    }}
+                    aria-label="Block menu"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+                      <circle cx="4.5" cy="3" r="1.2" />
+                      <circle cx="9.5" cy="3" r="1.2" />
+                      <circle cx="4.5" cy="7" r="1.2" />
+                      <circle cx="9.5" cy="7" r="1.2" />
+                      <circle cx="4.5" cy="11" r="1.2" />
+                      <circle cx="9.5" cy="11" r="1.2" />
+                    </svg>
+                  </button>
                 )}
+
+                {dropIndicatorTop !== null && (
+                  <div className="mn-drop-indicator" style={{ top: dropIndicatorTop }} />
+                )}
+
+                <DatabaseEmbedProvider
+                  t={t}
+                  onOpenRow={handleOpenRowBridge}
+                  onOpenDatabasePage={handleOpenDbPageBridge}
+                  availableDatabases={availableDatabases}
+                  refreshKey={dbRefreshKey}
+                >
+                  <EditorContent editor={editor} />
+                </DatabaseEmbedProvider>
               </div>
             )}
-          </section>
+
+            {/* Collapsible Backlinks Footer */}
+            <section className="mn-backlinks">
+              <button
+                type="button"
+                className="mn-backlinks-toggle"
+                onClick={() => setBacklinksOpen(v => !v)}
+              >
+                <span>{backlinksOpen ? '▾' : '▸'}</span>
+                <span>{t('page.backlinks', { count: backlinks.length })}</span>
+              </button>
+              {backlinksOpen && (
+                <div className="mn-backlinks-list">
+                  {backlinks.length === 0 ? (
+                    <div className="mn-tree-empty" style={{ paddingLeft: 4 }}>
+                      {t('page.noBacklinks')}
+                    </div>
+                  ) : (
+                    backlinks.map(link => (
+                      <button
+                        key={link.id}
+                        type="button"
+                        className="mn-backlink-item"
+                        onClick={() => onNavigatePage(link.id)}
+                      >
+                        <span>{link.icon || '📄'}</span>
+                        <span>{link.title || t('page.untitled')}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </section>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Always-visible Bottom Status Bar */}
       {!hideTopbar && (

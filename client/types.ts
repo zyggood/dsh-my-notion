@@ -11,6 +11,9 @@ export interface SpaceItem {
   icon: string
   sortOrder: number
   boundWorkspacePath: string | null
+  storageKind?: 'sqlite' | 'local_markdown'
+  localRootPath?: string | null
+  localRootMissing?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -28,7 +31,11 @@ export interface PageMeta {
   isLocked?: boolean
   isTrashed: boolean
   trashedAt: number | null
-  kind?: 'page' | 'database'
+  kind?: 'page' | 'database' | 'folder'
+  storageKind?: 'sqlite' | 'local_markdown'
+  localRelPath?: string
+  localEntryKind?: 'file' | 'folder'
+  localMtimeMs?: number
   databaseId?: string | null
   sessionId?: string | null
   rootSessionId?: string | null
@@ -41,6 +48,11 @@ export interface PageMeta {
 export interface PageFull extends PageMeta {
   contentJson: Record<string, unknown>
   plainText: string
+  rawMarkdown?: string
+  frontmatterRaw?: string
+  frontmatterMeta?: Record<string, unknown>
+  localHash?: string
+  renamedFromId?: string
 }
 
 export interface BreadcrumbItem {

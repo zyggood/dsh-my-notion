@@ -55,6 +55,7 @@ dsh plugin add file:/path/to/dsh-my-notion
   - 支持 AND/OR 组合筛选、条件格式行高亮、多列排序、表格列底部汇总统计、关联数据库视图（`/linkedDatabase`）、侧边预览抽屉（Side Peek）、行模板及开箱模板（空白 / 任务看板 / 笔记库）。
 - **本地优先存储与数据可移植**
   - 数据默认存储在 `~/.dsh/state/my-notion/`：使用 Node 内置 `node:sqlite`（`workspace.sqlite`，WAL 模式 + FTS5）及按 SHA-256 去重的 `assets/` 目录（图片 10 MiB / 通用附件 25 MiB 上限，白名单 MIME）。
+  - **本地 Markdown 文件夹直连空间**：可直接挂载任意本地目录（如代码仓库 `docs/` 或 Obsidian 库），与 SQLite 空间并存，无需导入导出、不在用户目录写入任何元数据文件；支持 **富文本 / 源码 / 分屏** 三模式切换（`Cmd/Ctrl+Shift+M`）、源码字节级直写、YAML Frontmatter 与 BOM/换行符原样保留、相对路径与 Obsidian `![[image.png]]` 图片解析/上传、外部修改自动同步与冲突提示（重新加载 / 覆盖磁盘）、可恢复回收站、`[[双向链接]]` / 反向链接 / 知识图谱、中英文搜索与 DSH Agent 工具读写。
   - 支持单页复制/下载为 Markdown、导出自包含 **ZIP / 文件夹**、拖拽导入（**Markdown / ZIP / CSV 转数据库**），以及带完整性校验的 SQLite 备份与可视化快照扫描/校验/一键恢复向导（恢复前自动创建安全备份）。
   - 所有 HTTP 路由均通过 DSH 原生 `connection.fetch.register` 注册在 `/api/dsh-my-notion/*` 下，继承宿主鉴权。
 

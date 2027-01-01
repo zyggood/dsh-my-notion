@@ -31,6 +31,8 @@ interface SidebarProps {
   onEditSpace: (space: SpaceItem) => void
   onDeleteSpace: (space: SpaceItem) => void
   onCreatePage: (spaceId: string, parentId: string | null) => void
+  onCreateFolder?: (spaceId: string, parentId: string | null) => void
+  onRefreshLocalSpace?: (spaceId: string) => void
   onCreateDatabase?: (spaceId: string, parentId: string | null, template: DatabaseTemplate) => void
   onMovePage: (id: string, targetSpaceId: string, targetParentId: string | null, sortOrder?: number) => void
   onToggleFavorite: (page: PageMeta) => void
@@ -46,7 +48,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     spaces, pages, activeWorkspaceHints, selectedPageId,
     onSelectPage, onOpenSearch, onOpenTrash,
     onCreateSpace, onEditSpace, onDeleteSpace,
-    onCreatePage, onCreateDatabase, onMovePage, onToggleFavorite, onDuplicatePage, onTrashPage,
+    onCreatePage, onCreateFolder, onRefreshLocalSpace, onCreateDatabase, onMovePage, onToggleFavorite, onDuplicatePage, onTrashPage,
   } = props
 
   const matchedSpaceIds = useMemo(
@@ -69,7 +71,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
   const [resizing, setResizing] = useState(false)
   const sidebarRef = useRef<HTMLElement | null>(null)
 
-  const pageIcon = (p: PageMeta) => p.icon || (p.kind === 'database' ? '📊' : '📄')
+  const pageIcon = (p: PageMeta) => p.icon || (p.kind === 'folder' ? '📁' : (p.kind === 'database' ? '📊' : (p.storageKind === 'local_markdown' ? '📝' : '📄')))
 
   // Auto-expand newly created spaces or spaces matching active DSH workspaces.
   useEffect(() => {
@@ -404,13 +406,31 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                   </span>
                   <span style={{ fontSize: 14 }}>{space.icon}</span>
                   <span className="mn-tree-label">{space.name}</span>
-                  {(space.boundWorkspacePath || isMatched) && (
+                  {space.storageKind === 'local_markdown' && (
+                    <span className="mn-space-badge md" title={space.localRootPath || undefined}>
+                      MD
+                    </span>
+                  )}
+                  {space.storageKind !== 'local_markdown' && (space.boundWorkspacePath || isMatched) && (
                     <span className="mn-space-badge" title={space.boundWorkspacePath || undefined}>
                       {t('sidebar.workspaceBound')}
                     </span>
                   )}
                   <div className="mn-row-actions">
-                    {onCreateDatabase && (
+                    {space.storageKind === 'local_markdown' && onRefreshLocalSpace && (
+                      <button
+                        type="button"
+                        className="mn-icon-btn sm"
+                        title={t('local.refreshFolder')}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onRefreshLocalSpace(space.id)
+                        }}
+                      >
+                        ↻
+                      </button>
+                    )}
+                    {space.storageKind !== 'local_markdown' && onCreateDatabase && (
                       <button
                         type="button"
                         className="mn-icon-btn sm"
@@ -504,9 +524,23 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                 }}
               >
                 <span className="mn-menu-icon">+</span>
-                <span>{t('sidebar.addChild')}</span>
+                <span>{contextMenu.page.storageKind === 'local_markdown' ? t('local.newFile') : t('sidebar.addChild')}</span>
               </button>
-              {onCreateDatabase && (
+              {contextMenu.page.storageKind === 'local_markdown' && onCreateFolder && (
+                <button
+                  type="button"
+                  className="mn-menu-item"
+                  onClick={() => {
+                    const p = contextMenu.page
+                    setContextMenu(null)
+                    onCreateFolder(p.spaceId, p.kind === 'folder' ? p.id : p.parentId)
+                  }}
+                >
+                  <span className="mn-menu-icon">📁</span>
+                  <span>{t('local.newSubfolder')}</span>
+                </button>
+              )}
+              {contextMenu.page.storageKind !== 'local_markdown' && onCreateDatabase && (
                 <button
                   type="button"
                   className="mn-menu-item"
@@ -522,30 +556,34 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                   <span>{t('sidebar.addChildDatabase')}</span>
                 </button>
               )}
-              <button
-                type="button"
-                className="mn-menu-item"
-                onClick={() => {
-                  const p = contextMenu.page
-                  setContextMenu(null)
-                  onToggleFavorite(p)
-                }}
-              >
-                <span className="mn-menu-icon">{contextMenu.page.isFavorite ? '★' : '☆'}</span>
-                <span>{contextMenu.page.isFavorite ? t('page.unfavorite') : t('page.favorite')}</span>
-              </button>
-              <button
-                type="button"
-                className="mn-menu-item"
-                onClick={() => {
-                  const p = contextMenu.page
-                  setContextMenu(null)
-                  onDuplicatePage(p)
-                }}
-              >
-                <span className="mn-menu-icon">⧉</span>
-                <span>{t('page.duplicate')}</span>
-              </button>
+              {contextMenu.page.storageKind !== 'local_markdown' && (
+                <>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      const p = contextMenu.page
+                      setContextMenu(null)
+                      onToggleFavorite(p)
+                    }}
+                  >
+                    <span className="mn-menu-icon">{contextMenu.page.isFavorite ? '★' : '☆'}</span>
+                    <span>{contextMenu.page.isFavorite ? t('page.unfavorite') : t('page.favorite')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      const p = contextMenu.page
+                      setContextMenu(null)
+                      onDuplicatePage(p)
+                    }}
+                  >
+                    <span className="mn-menu-icon">⧉</span>
+                    <span>{t('page.duplicate')}</span>
+                  </button>
+                </>
+              )}
               <div className="mn-menu-sep" />
               <button
                 type="button"
@@ -572,9 +610,37 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                 }}
               >
                 <span className="mn-menu-icon">+</span>
-                <span>{t('sidebar.newPage')}</span>
+                <span>{contextMenu.space.storageKind === 'local_markdown' ? t('local.newFile') : t('sidebar.newPage')}</span>
               </button>
-              {onCreateDatabase && (
+              {contextMenu.space.storageKind === 'local_markdown' && onCreateFolder && (
+                <button
+                  type="button"
+                  className="mn-menu-item"
+                  onClick={() => {
+                    const s = contextMenu.space
+                    setContextMenu(null)
+                    onCreateFolder(s.id, null)
+                  }}
+                >
+                  <span className="mn-menu-icon">📁</span>
+                  <span>{t('local.newSubfolder')}</span>
+                </button>
+              )}
+              {contextMenu.space.storageKind === 'local_markdown' && onRefreshLocalSpace && (
+                <button
+                  type="button"
+                  className="mn-menu-item"
+                  onClick={() => {
+                    const s = contextMenu.space
+                    setContextMenu(null)
+                    onRefreshLocalSpace(s.id)
+                  }}
+                >
+                  <span className="mn-menu-icon">↻</span>
+                  <span>{t('local.refreshFolder')}</span>
+                </button>
+              )}
+              {contextMenu.space.storageKind !== 'local_markdown' && onCreateDatabase && (
                 <button
                   type="button"
                   className="mn-menu-item"
@@ -609,13 +675,16 @@ export function Sidebar(props: SidebarProps): JSX.Element {
                 onClick={() => {
                   const s = contextMenu.space
                   setContextMenu(null)
-                  if (window.confirm(t('sidebar.deleteSpaceConfirm'))) {
+                  const msg = s.storageKind === 'local_markdown'
+                    ? t('local.unmountConfirm')
+                    : t('sidebar.deleteSpaceConfirm')
+                  if (window.confirm(msg)) {
                     onDeleteSpace(s)
                   }
                 }}
               >
                 <span className="mn-menu-icon">🗑️</span>
-                <span>{t('sidebar.deleteSpace')}</span>
+                <span>{contextMenu.space.storageKind === 'local_markdown' ? t('local.unmountSpace') : t('sidebar.deleteSpace')}</span>
               </button>
             </>
           )}

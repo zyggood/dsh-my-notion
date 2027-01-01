@@ -107,9 +107,11 @@ export function EditorPageHeader({
   onTitleCommit,
   onFocusEditorStart,
 }: EditorPageHeaderProps): JSX.Element {
+  const hideControls = cover === 'disabled'
   return (
     <div className="mn-page-header" onClick={e => e.stopPropagation()}>
-      <div className={`mn-header-controls${(!icon || !cover || iconPickerOpen || coverPickerOpen) ? ' visible' : ''}`}>
+      {!hideControls && (
+        <div className={`mn-header-controls${(!icon || !cover || iconPickerOpen || coverPickerOpen) ? ' visible' : ''}`}>
         <div style={{ position: 'relative' }}>
           <button
             type="button"
@@ -173,6 +175,7 @@ export function EditorPageHeader({
           </div>
         )}
       </div>
+      )}
 
       {icon && (
         <div className="mn-page-icon-row">

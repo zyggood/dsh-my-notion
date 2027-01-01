@@ -22,6 +22,7 @@ import { BreadcrumbTrail } from './components/BreadcrumbTrail'
 import { DatabaseView } from './components/DatabaseView'
 import { DataPortabilityModal } from './components/DataPortabilityModal'
 import { GraphView } from './components/GraphView'
+import { LocalFolderView } from './components/LocalFolderView'
 import { NotionEditor } from './components/NotionEditor'
 import { PluginSettings } from './components/PluginSettings'
 import { generateId } from './components/PropertyCell'
@@ -29,7 +30,7 @@ import { QuickSwitcher } from './components/QuickSwitcher'
 import { SidePeekDrawer } from './components/SidePeekDrawer'
 import { SidebarFooterTree } from './components/SidebarFooterTree'
 import { Sidebar } from './components/Sidebar'
-import { SpaceModal } from './components/SpaceModal'
+import { SpaceModal, type SpaceModalSubmitData } from './components/SpaceModal'
 import { TrashView } from './components/TrashView'
 import { dbApi } from './db-api'
 import { ensureDatabaseStyles } from './db-styles'
@@ -175,13 +176,14 @@ interface WorkspaceTopbarLeadingProps {
   onSelectSpace: (space: SpaceItem) => void
   onBindWorkspace: (ws: WorkspaceEntry) => void
   onCreateSpace: () => void
+  onOpenLocalFolder: () => void
 }
 
 function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element {
   const {
     t, drawerPinned, onToggleDrawer,
     spaces, activeSpace, unboundWorkspaces, showCrumbSep = false,
-    onSelectSpace, onBindWorkspace, onCreateSpace,
+    onSelectSpace, onBindWorkspace, onCreateSpace, onOpenLocalFolder,
   } = props
 
   const [menuOpen, setMenuOpen] = useState(false)
@@ -262,7 +264,12 @@ function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element
               >
                 <span className="mn-menu-icon">{space.icon}</span>
                 <span className="mn-menu-item-label">{space.name}</span>
-                {space.boundWorkspacePath && (
+                {space.storageKind === 'local_markdown' && (
+                  <span className="mn-space-badge md" title={space.localRootPath || undefined}>
+                    MD
+                  </span>
+                )}
+                {space.storageKind !== 'local_markdown' && space.boundWorkspacePath && (
                   <span className="mn-space-badge" title={space.boundWorkspacePath}>
                     {t('sidebar.workspaceBound')}
                   </span>
@@ -319,6 +326,18 @@ function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element
             className="mn-menu-item"
             onClick={() => {
               setMenuOpen(false)
+              onOpenLocalFolder()
+            }}
+          >
+            <span className="mn-menu-icon">📂</span>
+            <span className="mn-menu-item-label">{t('local.openFolderAction')}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="mn-menu-item"
+            onClick={() => {
+              setMenuOpen(false)
               onCreateSpace()
             }}
           >
@@ -335,16 +354,22 @@ function WorkspaceTopbarLeading(props: WorkspaceTopbarLeadingProps): JSX.Element
 interface WorkspaceTopbarActionsProps {
   t: TFn
   disabled?: boolean
+  isLocalMarkdown?: boolean
   onOpenSearch: () => void
   onOpenGraph: () => void
   onCreatePage: () => void
+  onCreateFolder?: () => void
   onCreateDatabase: (template: DatabaseTemplate) => void
   onApplyTemplate: (templateId: string) => void
   spaceId: string | null
 }
 
 function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element {
-  const { t, disabled = false, onOpenSearch, onOpenGraph, onCreatePage, onCreateDatabase, onApplyTemplate, spaceId } = props
+  const {
+    t, disabled = false, isLocalMarkdown = false,
+    onOpenSearch, onOpenGraph, onCreatePage, onCreateFolder,
+    onCreateDatabase, onApplyTemplate, spaceId,
+  } = props
   const [menuOpen, setMenuOpen] = useState(false)
   const [pageTemplates, setPageTemplates] = useState<Array<{ id: string; title: string; icon: string | null }>>([])
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: 44, left: 0 })
@@ -360,9 +385,13 @@ function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element
         const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8))
         const top = Math.min(rect.bottom + 6, window.innerHeight - 160)
         setPos({ top, left })
-        notionApi.listTemplates({ spaceId: spaceId || undefined, kind: 'page' })
-          .then(res => setPageTemplates(res.templates))
-          .catch(() => setPageTemplates([]))
+        if (!isLocalMarkdown) {
+          notionApi.listTemplates({ spaceId: spaceId || undefined, kind: 'page' })
+            .then(res => setPageTemplates(res.templates))
+            .catch(() => setPageTemplates([]))
+        } else {
+          setPageTemplates([])
+        }
       }
       return !prev
     })
@@ -450,46 +479,64 @@ function WorkspaceTopbarActions(props: WorkspaceTopbarActionsProps): JSX.Element
               onCreatePage()
             }}
           >
-            <span className="mn-menu-icon">📄</span>
-            <span className="mn-menu-item-label">{t('topbar.newPage')}</span>
+            <span className="mn-menu-icon">{isLocalMarkdown ? '📝' : '📄'}</span>
+            <span className="mn-menu-item-label">{isLocalMarkdown ? t('local.newFile') : t('topbar.newPage')}</span>
           </button>
-          <div className="mn-menu-sep" />
-          <button
-            type="button"
-            role="menuitem"
-            className="mn-menu-item"
-            onClick={() => {
-              setMenuOpen(false)
-              onCreateDatabase('blank')
-            }}
-          >
-            <span className="mn-menu-icon">⊞</span>
-            <span className="mn-menu-item-label">{t('topbar.newBlankDb')}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="mn-menu-item"
-            onClick={() => {
-              setMenuOpen(false)
-              onCreateDatabase('tasks')
-            }}
-          >
-            <span className="mn-menu-icon">◫</span>
-            <span className="mn-menu-item-label">{t('topbar.newTasksDb')}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="mn-menu-item"
-            onClick={() => {
-              setMenuOpen(false)
-              onCreateDatabase('notes')
-            }}
-          >
-            <span className="mn-menu-icon">▦</span>
-            <span className="mn-menu-item-label">{t('topbar.newNotesDb')}</span>
-          </button>
+          {isLocalMarkdown && onCreateFolder && (
+            <button
+              type="button"
+              role="menuitem"
+              className="mn-menu-item"
+              onClick={() => {
+                setMenuOpen(false)
+                onCreateFolder()
+              }}
+            >
+              <span className="mn-menu-icon">📁</span>
+              <span className="mn-menu-item-label">{t('local.newSubfolder')}</span>
+            </button>
+          )}
+          {!isLocalMarkdown && (
+            <>
+              <div className="mn-menu-sep" />
+              <button
+                type="button"
+                role="menuitem"
+                className="mn-menu-item"
+                onClick={() => {
+                  setMenuOpen(false)
+                  onCreateDatabase('blank')
+                }}
+              >
+                <span className="mn-menu-icon">⊞</span>
+                <span className="mn-menu-item-label">{t('topbar.newBlankDb')}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="mn-menu-item"
+                onClick={() => {
+                  setMenuOpen(false)
+                  onCreateDatabase('tasks')
+                }}
+              >
+                <span className="mn-menu-icon">◫</span>
+                <span className="mn-menu-item-label">{t('topbar.newTasksDb')}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="mn-menu-item"
+                onClick={() => {
+                  setMenuOpen(false)
+                  onCreateDatabase('notes')
+                }}
+              >
+                <span className="mn-menu-icon">▦</span>
+                <span className="mn-menu-item-label">{t('topbar.newNotesDb')}</span>
+              </button>
+            </>
+          )}
           {pageTemplates.length > 0 && (
             <>
               <div className="mn-menu-sep" />
@@ -578,7 +625,14 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   const [drawerPinned, setDrawerPinned] = useState<boolean>(() => readInitialDrawerPinned())
   const [drawerOpen, setDrawerOpen] = useState(false)
 
-  const [spaceModal, setSpaceModal] = useState<{ mode: 'create' | 'edit'; space?: SpaceItem } | null>(null)
+  const [spaceModal, setSpaceModal] = useState<{
+    mode: 'create' | 'edit'
+    space?: SpaceItem
+    initialStorageKind?: 'sqlite' | 'local_markdown'
+  } | null>(null)
+  const [newFolderModal, setNewFolderModal] = useState<{ spaceId: string; parentId: string | null } | null>(null)
+  const [newFolderName, setNewFolderName] = useState('')
+  const lastLocalRescanRef = useRef(0)
   const [trashOpen, setTrashOpen] = useState(false)
   const [portabilityOpen, setPortabilityOpen] = useState(false)
   const [graphOpen, setGraphOpen] = useState(false)
@@ -1189,16 +1243,28 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   }
 
   const handlePageSaved = useCallback((savedPage: PageBundle['page'], backlinks: BacklinkItem[]) => {
+    const oldId = savedPage.renamedFromId
     if (!savedPage.databaseId) {
       setPages((prev) => {
+        if (oldId && oldId !== savedPage.id) {
+          const withoutOld = prev.filter(p => p.id !== oldId)
+          const exists = withoutOld.some(p => p.id === savedPage.id)
+          return exists
+            ? withoutOld.map(p => (p.id === savedPage.id ? { ...p, ...savedPage } : p))
+            : [...withoutOld, { ...savedPage }]
+        }
         const exists = prev.some(p => p.id === savedPage.id)
         return exists
           ? prev.map(p => (p.id === savedPage.id ? { ...p, ...savedPage } : p))
           : [...prev, { ...savedPage }]
       })
     }
+    if (oldId && oldId !== savedPage.id) {
+      setSelectedPageId(prev => (prev === oldId ? savedPage.id : prev))
+    }
     setCurrentBundle((prev) => {
-      if (!prev || prev.page.id !== savedPage.id) return prev
+      if (!prev) return prev
+      if (prev.page.id !== savedPage.id && (!oldId || prev.page.id !== oldId)) return prev
       return { ...prev, page: savedPage, backlinks }
     })
     setPeekBundle((prev) => {
@@ -1213,7 +1279,34 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     }
   }, [])
 
-  const handleSpaceSubmit = async (data: { name: string; icon: string; boundWorkspacePath: string | null }) => {
+  const handleRescanLocalSpace = useCallback(async (spaceId: string, silent = false) => {
+    try {
+      const res = await notionApi.localRescan(spaceId)
+      setSpaces(prev => prev.map(s => (s.id === spaceId ? { ...s, ...res.space } : s)))
+      setPages(prev => [
+        ...prev.filter(p => p.spaceId !== spaceId),
+        ...res.pages,
+      ])
+      if (!silent) showToast(t('local.folderRefreshed'))
+    } catch (err) {
+      if (!silent) showToast(err instanceof Error ? err.message : t('common.error'))
+    }
+  }, [showToast, t])
+
+  const handleCreateLocalFolder = useCallback(async (spaceId: string, parentId: string | null, name: string) => {
+    try {
+      const bundle = await notionApi.localCreateFolder({ spaceId, parentId, name })
+      await handleRescanLocalSpace(spaceId, true)
+      setActiveSpaceId(spaceId)
+      setTrashOpen(false)
+      setSelectedPageId(bundle.page.id)
+      setCurrentBundle(bundle)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('common.error'))
+    }
+  }, [handleRescanLocalSpace, showToast, t])
+
+  const handleSpaceSubmit = async (data: SpaceModalSubmitData) => {
     const modal = spaceModal
     setSpaceModal(null)
     if (!modal) return
@@ -1222,9 +1315,24 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
         const created = await notionApi.createSpace(data)
         setSpaces(prev => [...prev, created])
         setActiveSpaceId(created.id)
+        if (created.storageKind === 'local_markdown') {
+          const scanned = await notionApi.localRescan(created.id)
+          setSpaces(prev => prev.map(s => (s.id === created.id ? { ...s, ...scanned.space } : s)))
+          setPages(prev => [...prev.filter(p => p.spaceId !== created.id), ...scanned.pages])
+          const firstFile = scanned.pages.find(p => p.kind !== 'folder')
+          if (firstFile) {
+            await openPage(firstFile.id)
+          } else {
+            setSelectedPageId(null)
+            setCurrentBundle(null)
+          }
+        }
       } else if (modal.space) {
         const updated = await notionApi.updateSpace({ id: modal.space.id, ...data })
         setSpaces(prev => prev.map(s => (s.id === updated.id ? updated : s)))
+        if (updated.storageKind === 'local_markdown') {
+          await handleRescanLocalSpace(updated.id, true)
+        }
       }
       const boot = await notionApi.bootstrap()
       setActiveHints(boot.activeWorkspaceHints)
@@ -1337,6 +1445,22 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     [spaces, activeSpaceId],
   )
 
+  const isActiveLocalMarkdown = activeSpace?.storageKind === 'local_markdown'
+
+  // Auto-rescan active local_markdown space on window focus (throttled >= 3s).
+  useEffect(() => {
+    if (!activeSpace || activeSpace.storageKind !== 'local_markdown') return
+    const targetId = activeSpace.id
+    const onFocus = () => {
+      const now = Date.now()
+      if (now - lastLocalRescanRef.current < 3000) return
+      lastLocalRescanRef.current = now
+      void handleRescanLocalSpace(targetId, true)
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [activeSpace, handleRescanLocalSpace])
+
   const boundWorkspaceId = useMemo(() => {
     const boundPath = normalizeWsPath(activeSpace?.boundWorkspacePath)
     if (!boundPath) return null
@@ -1391,6 +1515,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       onSelectSpace={handleSelectSpace}
       onBindWorkspace={ws => void handleBindAndOpenWorkspace(ws)}
       onCreateSpace={() => setSpaceModal({ mode: 'create' })}
+      onOpenLocalFolder={() => setSpaceModal({ mode: 'create', initialStorageKind: 'local_markdown' })}
     />
   )
 
@@ -1398,6 +1523,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     <WorkspaceTopbarActions
       t={t}
       disabled={!targetSpaceId}
+      isLocalMarkdown={isActiveLocalMarkdown}
       onOpenSearch={() => switcher.open()}
       onOpenGraph={() => setGraphOpen(true)}
       spaceId={targetSpaceId}
@@ -1418,6 +1544,15 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
       }}
       onCreatePage={() => {
         if (targetSpaceId) void handleCreatePage(targetSpaceId, null)
+      }}
+      onCreateFolder={() => {
+        if (targetSpaceId) {
+          const parentId = currentBundle?.page.kind === 'folder' && currentBundle.page.spaceId === targetSpaceId
+            ? currentBundle.page.id
+            : null
+          setNewFolderName('')
+          setNewFolderModal({ spaceId: targetSpaceId, parentId })
+        }
       }}
       onCreateDatabase={(tpl) => {
         if (targetSpaceId) void handleCreateDatabase(targetSpaceId, null, tpl)
@@ -1457,6 +1592,11 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     onEditSpace: (space: SpaceItem) => setSpaceModal({ mode: 'edit', space }),
     onDeleteSpace: (space: SpaceItem) => void handleDeleteSpace(space),
     onCreatePage: (spaceId: string, parentId: string | null) => void handleCreatePage(spaceId, parentId),
+    onCreateFolder: (spaceId: string, parentId: string | null) => {
+      setNewFolderName('')
+      setNewFolderModal({ spaceId, parentId })
+    },
+    onRefreshLocalSpace: (spaceId: string) => void handleRescanLocalSpace(spaceId),
     onCreateDatabase: (spaceId: string, parentId: string | null, template: DatabaseTemplate) =>
       void handleCreateDatabase(spaceId, parentId, template),
     onMovePage: (id: string, targetSpaceId: string, targetParentId: string | null, sortOrder?: number) =>
@@ -1551,7 +1691,20 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
           }}
         />
       ) : currentBundle ? (
-        currentBundle.page.kind === 'database' && currentBundle.page.ownedDatabaseId ? (
+        currentBundle.page.kind === 'folder' && activeSpace ? (
+          <LocalFolderView
+            t={t}
+            space={spaces.find(s => s.id === currentBundle.page.spaceId) ?? activeSpace}
+            folder={currentBundle.page}
+            childrenItems={currentBundle.children}
+            topbarLeading={renderTopbarLeading(false)}
+            topbarExtra={topbarActions}
+            onOpenEntry={id => void openPage(id)}
+            onCreateFile={(spaceId, parentId) => void handleCreatePage(spaceId, parentId)}
+            onCreateFolder={handleCreateLocalFolder}
+            onRefresh={spaceId => void handleRescanLocalSpace(spaceId)}
+          />
+        ) : currentBundle.page.kind === 'database' && currentBundle.page.ownedDatabaseId ? (
           <div className="mn-main">
             <header className="mn-topbar">
               <div className="mn-topbar-left">
@@ -1651,6 +1804,19 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
             onToast={showToast}
           />
         )
+      ) : isActiveLocalMarkdown && activeSpace ? (
+        <LocalFolderView
+          t={t}
+          space={activeSpace}
+          folder={null}
+          childrenItems={pages.filter(p => p.spaceId === activeSpace.id && !p.parentId && !p.isTrashed)}
+          topbarLeading={renderTopbarLeading(false)}
+          topbarExtra={topbarActions}
+          onOpenEntry={id => void openPage(id)}
+          onCreateFile={(spaceId, parentId) => void handleCreatePage(spaceId, parentId)}
+          onCreateFolder={handleCreateLocalFolder}
+          onRefresh={spaceId => void handleRescanLocalSpace(spaceId)}
+        />
       ) : (
         <div className="mn-main">
           <header className="mn-topbar">
@@ -1682,10 +1848,49 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
           t={t}
           mode={spaceModal.mode}
           initial={spaceModal.space}
+          initialStorageKind={spaceModal.initialStorageKind}
           workspaces={workspaces}
           onClose={() => setSpaceModal(null)}
           onSubmit={data => void handleSpaceSubmit(data)}
         />
+      )}
+
+      {newFolderModal && (
+        <div className="mn-modal-backdrop" onClick={() => setNewFolderModal(null)}>
+          <form
+            className="mn-modal"
+            style={{ maxWidth: 380 }}
+            onClick={e => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault()
+              const trimmed = newFolderName.trim()
+              if (!trimmed) return
+              const target = newFolderModal
+              setNewFolderModal(null)
+              setNewFolderName('')
+              void handleCreateLocalFolder(target.spaceId, target.parentId, trimmed)
+            }}
+          >
+            <div className="mn-modal-head">
+              <h3>{t('local.newSubfolder')}</h3>
+              <button type="button" className="mn-icon-btn" onClick={() => setNewFolderModal(null)} aria-label={t('common.close')}>✕</button>
+            </div>
+            <div className="mn-modal-body">
+              <input
+                className="mn-input"
+                type="text"
+                autoFocus
+                placeholder={t('local.folderNamePlaceholder')}
+                value={newFolderName}
+                onChange={e => setNewFolderName(e.target.value)}
+              />
+            </div>
+            <div className="mn-modal-foot">
+              <button type="button" className="mn-shell-btn" onClick={() => setNewFolderModal(null)}>{t('common.cancel')}</button>
+              <button type="submit" className="mn-shell-btn primary" disabled={!newFolderName.trim()}>{t('common.create')}</button>
+            </div>
+          </form>
+        </div>
       )}
 
       {portabilityOpen && (

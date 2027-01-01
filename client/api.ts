@@ -280,16 +280,58 @@ async function postEnvelope<T>(path: string, body: Record<string, unknown> = {},
   }
 }
 
+export interface LocalStatResult {
+  exists: boolean
+  hash?: string
+  mtimeMs?: number
+  size?: number
+}
+
+export interface LocalRescanResult {
+  space: SpaceItem
+  pages: PageMeta[]
+}
+
+export interface LocalAssetUploadResult extends UploadResult {
+  assetRelPath: string
+  relativePath: string
+}
+
+export interface SaveConflictError {
+  code: string
+  message: string
+  diskHash?: string
+  diskMarkdown?: string
+  diskMtimeMs?: number
+}
+
+export type SavePageEnvelope =
+  | { ok: true; value: { page: PageBundle['page']; backlinks: PageBundle['backlinks'] } }
+  | { ok: false; error: SaveConflictError }
+
 export const notionApi = {
   bootstrap(signal?: AbortSignal) {
     return postJson<BootstrapPayload>('/api/dsh-my-notion/bootstrap', {}, signal)
   },
 
-  createSpace(input: { name: string; icon?: string; boundWorkspacePath?: string | null }) {
+  createSpace(input: {
+    name: string
+    icon?: string
+    boundWorkspacePath?: string | null
+    storageKind?: 'sqlite' | 'local_markdown'
+    localRootPath?: string | null
+  }) {
     return postJson<SpaceItem>('/api/dsh-my-notion/spaces/create', input)
   },
 
-  updateSpace(input: { id: string; name?: string; icon?: string; boundWorkspacePath?: string | null; sortOrder?: number }) {
+  updateSpace(input: {
+    id: string
+    name?: string
+    icon?: string
+    boundWorkspacePath?: string | null
+    localRootPath?: string | null
+    sortOrder?: number
+  }) {
     return postJson<SpaceItem>('/api/dsh-my-notion/spaces/update', input)
   },
 
@@ -311,6 +353,8 @@ export const notionApi = {
     title?: string
     icon?: string | null
     cover?: string | null
+    kind?: 'page' | 'folder'
+    rawMarkdown?: string
     contentJson?: Record<string, unknown>
   }) {
     return postJson<PageBundle>('/api/dsh-my-notion/pages/create', input)
@@ -324,13 +368,106 @@ export const notionApi = {
     isFavorite?: boolean
     isFullWidth?: boolean
     isLocked?: boolean
+    rawMarkdown?: string
     contentJson?: Record<string, unknown>
+    expectedHash?: string
+    force?: boolean
     revisionReason?: string
   }) {
     return postJson<{ page: PageBundle['page']; backlinks: PageBundle['backlinks'] }>(
       '/api/dsh-my-notion/pages/save',
       input,
     )
+  },
+
+  async savePageEnvelope(input: {
+    id: string
+    title?: string
+    icon?: string | null
+    cover?: string | null
+    isFavorite?: boolean
+    isFullWidth?: boolean
+    isLocked?: boolean
+    rawMarkdown?: string
+    contentJson?: Record<string, unknown>
+    expectedHash?: string
+    force?: boolean
+    revisionReason?: string
+  }): Promise<SavePageEnvelope> {
+    try {
+      const res = await fetch('/api/dsh-my-notion/pages/save', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      })
+      const envelope = await res.json().catch(() => null)
+      if (!envelope || typeof envelope !== 'object') {
+        return { ok: false, error: { code: 'invalid-response', message: `HTTP ${res.status}` } }
+      }
+      if (envelope.ok) {
+        return { ok: true, value: envelope.value }
+      }
+      const error = (envelope as { error?: SaveConflictError }).error
+      return {
+        ok: false,
+        error: {
+          code: typeof error?.code === 'string' ? error.code : 'request-failed',
+          message: typeof error?.message === 'string' ? error.message : `HTTP ${res.status}`,
+          diskHash: typeof error?.diskHash === 'string' ? error.diskHash : undefined,
+          diskMarkdown: typeof error?.diskMarkdown === 'string' ? error.diskMarkdown : undefined,
+          diskMtimeMs: typeof error?.diskMtimeMs === 'number' ? error.diskMtimeMs : undefined,
+        },
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: {
+          code: 'network-error',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      }
+    }
+  },
+
+  localCreateFolder(input: { spaceId: string; parentId?: string | null; name: string }) {
+    return postJson<PageBundle>('/api/dsh-my-notion/local/create-folder', input)
+  },
+
+  localStat(id: string, signal?: AbortSignal) {
+    return postJson<LocalStatResult>('/api/dsh-my-notion/local/stat', { id }, signal)
+  },
+
+  localRescan(spaceId: string) {
+    return postJson<LocalRescanResult>('/api/dsh-my-notion/local/rescan', { spaceId })
+  },
+
+  async uploadLocalAsset(
+    spaceId: string,
+    pageId: string,
+    file: File | Blob,
+    filename?: string,
+  ): Promise<LocalAssetUploadResult> {
+    const cleanName = filename || (file instanceof File ? file.name : 'image.png')
+    const mimeType = file.type || 'application/octet-stream'
+    const query = new URLSearchParams({
+      spaceId,
+      pageId,
+      filename: cleanName,
+      mimeType,
+    })
+    const res = await fetch(`/api/dsh-my-notion/local/upload?${query.toString()}`, {
+      method: 'POST',
+      headers: {
+        'content-type': mimeType,
+        'x-filename': encodeURIComponent(cleanName),
+      },
+      body: file,
+    })
+    const envelope = await res.json().catch(() => null)
+    if (!envelope || !envelope.ok) {
+      throw new Error(envelope?.error?.message || envelope?.error?.code || `HTTP ${res.status}`)
+    }
+    return envelope.value as LocalAssetUploadResult
   },
 
   listPageRevisions(pageId: string, limit = 50) {

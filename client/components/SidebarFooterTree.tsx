@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import type { FooterTreeProps, FooterTreeSnapshot, PageMeta, SidebarMode, SpaceItem, WorkspaceEntry } from '../types'
-import { SpaceModal } from './SpaceModal'
+import { SpaceModal, type SpaceModalSubmitData } from './SpaceModal'
 
 type DropZone = 'before' | 'into' | 'after'
 type ContextMenuState =
@@ -53,7 +53,9 @@ const DataIcon = () => (
 
 const PageGlyph = ({ page }: { page: PageMeta }) => page.icon
   ? <span>{page.icon}</span>
-  : <Ico w={1.35} d={page.kind === 'database' ? 'M2.5 3.5h11v9h-11zM2.5 6.8h11M6.3 6.8v5.7' : 'M4 2.5h5.5L12.5 5.5v8h-8.5zM6 8h4.5M6 10.5h3'} />
+  : page.kind === 'folder'
+    ? <FolderIcon open={false} />
+    : <Ico w={1.35} d={page.kind === 'database' ? 'M2.5 3.5h11v9h-11zM2.5 6.8h11M6.3 6.8v5.7' : 'M4 2.5h5.5L12.5 5.5v8h-8.5zM6 8h4.5M6 10.5h3'} />
 
 async function postJson(path: string, body: unknown): Promise<any> {
   const res = await fetch(path, {
@@ -85,8 +87,9 @@ export interface FooterTreeStore {
   createPage(spaceId: string, parentId: string | null): Promise<string | null>
   createDatabase(spaceId: string, parentId: string | null, template: 'blank' | 'tasks' | 'notes'): Promise<string | null>
   trashPage(pageId: string): Promise<string[]>
-  createSpace(data: { name: string; icon: string; boundWorkspacePath: string | null }): Promise<SpaceItem | null>
-  updateSpace(id: string, data: { name: string; icon: string; boundWorkspacePath: string | null }): Promise<SpaceItem | null>
+  createSpace(data: SpaceModalSubmitData): Promise<SpaceItem | null>
+  updateSpace(id: string, data: SpaceModalSubmitData): Promise<SpaceItem | null>
+  rescanLocalSpace(spaceId: string): Promise<boolean>
   deleteSpace(id: string): Promise<boolean>
   toggleFavorite(page: PageMeta): Promise<boolean>
   duplicatePage(source: PageMeta, untitledLabel: string): Promise<string | null>
@@ -207,6 +210,18 @@ export function createFooterTreeStore(): FooterTreeStore {
           spaces: state.spaces.some(s => s.id === created.id) ? state.spaces : [...state.spaces, created],
           activeSpaceId: created.id,
         })
+        if (created.storageKind === 'local_markdown') {
+          try {
+            const scanned = await postJson('/api/dsh-my-notion/local/rescan', { spaceId: created.id })
+            if (Array.isArray(scanned?.pages)) {
+              emit({
+                pages: [...state.pages.filter(p => p.spaceId !== created.id), ...scanned.pages],
+              })
+            }
+          } catch {
+            // Non-fatal; bootstrap/focus will rescan.
+          }
+        }
         return created
       } catch (err) {
         emit({ error: err instanceof Error ? err.message : String(err) })
@@ -225,6 +240,21 @@ export function createFooterTreeStore(): FooterTreeStore {
       } catch (err) {
         emit({ error: err instanceof Error ? err.message : String(err) })
         return null
+      }
+    },
+    async rescanLocalSpace(spaceId) {
+      try {
+        const val = await postJson('/api/dsh-my-notion/local/rescan', { spaceId })
+        if (val?.space) {
+          emit({
+            spaces: state.spaces.map(s => (s.id === spaceId ? { ...s, ...val.space } : s)),
+            pages: [...state.pages.filter(p => p.spaceId !== spaceId), ...(Array.isArray(val.pages) ? val.pages : [])],
+          })
+        }
+        return true
+      } catch (err) {
+        emit({ error: err instanceof Error ? err.message : String(err) })
+        return false
       }
     },
     async deleteSpace(id) {
@@ -593,7 +623,7 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
     }
   }, [store, onPagesTrashed])
 
-  const handleSpaceSubmit = useCallback(async (data: { name: string; icon: string; boundWorkspacePath: string | null }) => {
+  const handleSpaceSubmit = useCallback(async (data: SpaceModalSubmitData) => {
     const modal = spaceModal
     setSpaceModal(null)
     if (!modal) return
@@ -606,6 +636,7 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
     } else if (modal.space) {
       const updated = await store.updateSpace(modal.space.id, data)
       if (updated) {
+        if (updated.storageKind === 'local_markdown') await store.rescanLocalSpace(updated.id)
         onTreeMutated?.()
       }
     }
@@ -975,6 +1006,11 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
                         <span className="mn-ft-glyph-hover"><TriangleIcon open={isOpen} /></span>
                       </span>
                       <span className="mn-ft-label">{space.name}</span>
+                      {space.storageKind === 'local_markdown' && (
+                        <span className="mn-space-badge md" title={space.localRootPath || undefined} style={{ marginInlineEnd: 4 }}>
+                          MD
+                        </span>
+                      )}
                       <span className="mn-ft-row-actions">
                         <button
                           type="button"
@@ -984,7 +1020,11 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
                           disabled={creating}
                           onClick={(e) => {
                             e.stopPropagation()
-                            openCreateMenu(e.currentTarget, space.id)
+                            if (space.storageKind === 'local_markdown') {
+                              void handleQuickCreate(space.id, null)
+                            } else {
+                              openCreateMenu(e.currentTarget, space.id)
+                            }
                           }}
                         >
                           +
@@ -1105,46 +1145,50 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
                 }}
               >
                 <span className="mn-menu-icon">+</span>
-                <span>{editorT('sidebar.addChild')}</span>
+                <span>{contextMenu.page.storageKind === 'local_markdown' ? editorT('local.newFile') : editorT('sidebar.addChild')}</span>
               </button>
-              <button
-                type="button"
-                className="mn-menu-item"
-                onClick={() => {
-                  const p = contextMenu.page
-                  const { x, y } = contextMenu
-                  setContextMenu(null)
-                  setExpandedPages(prev => new Set(prev).add(p.id))
-                  setTemplateMenu({ spaceId: p.spaceId, parentId: p.id, x, y })
-                }}
-              >
-                <span className="mn-menu-icon">📊</span>
-                <span>{editorT('sidebar.addChildDatabase')}</span>
-              </button>
-              <button
-                type="button"
-                className="mn-menu-item"
-                onClick={() => {
-                  const p = contextMenu.page
-                  setContextMenu(null)
-                  void handleToggleFavorite(p)
-                }}
-              >
-                <span className="mn-menu-icon">{contextMenu.page.isFavorite ? '★' : '☆'}</span>
-                <span>{editorT(contextMenu.page.isFavorite ? 'page.unfavorite' : 'page.favorite')}</span>
-              </button>
-              <button
-                type="button"
-                className="mn-menu-item"
-                onClick={() => {
-                  const p = contextMenu.page
-                  setContextMenu(null)
-                  void handleDuplicatePage(p)
-                }}
-              >
-                <span className="mn-menu-icon">⧉</span>
-                <span>{editorT('page.duplicate')}</span>
-              </button>
+              {contextMenu.page.storageKind !== 'local_markdown' && (
+                <>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      const p = contextMenu.page
+                      const { x, y } = contextMenu
+                      setContextMenu(null)
+                      setExpandedPages(prev => new Set(prev).add(p.id))
+                      setTemplateMenu({ spaceId: p.spaceId, parentId: p.id, x, y })
+                    }}
+                  >
+                    <span className="mn-menu-icon">📊</span>
+                    <span>{editorT('sidebar.addChildDatabase')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      const p = contextMenu.page
+                      setContextMenu(null)
+                      void handleToggleFavorite(p)
+                    }}
+                  >
+                    <span className="mn-menu-icon">{contextMenu.page.isFavorite ? '★' : '☆'}</span>
+                    <span>{editorT(contextMenu.page.isFavorite ? 'page.unfavorite' : 'page.favorite')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mn-menu-item"
+                    onClick={() => {
+                      const p = contextMenu.page
+                      setContextMenu(null)
+                      void handleDuplicatePage(p)
+                    }}
+                  >
+                    <span className="mn-menu-icon">⧉</span>
+                    <span>{editorT('page.duplicate')}</span>
+                  </button>
+                </>
+              )}
               <div className="mn-menu-sep" />
               <button
                 type="button"
@@ -1171,22 +1215,38 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
                 }}
               >
                 <span className="mn-menu-icon">+</span>
-                <span>{editorT('sidebar.newPage')}</span>
+                <span>{contextMenu.space.storageKind === 'local_markdown' ? editorT('local.newFile') : editorT('sidebar.newPage')}</span>
               </button>
-              <button
-                type="button"
-                className="mn-menu-item"
-                onClick={() => {
-                  const s = contextMenu.space
-                  const { x, y } = contextMenu
-                  setContextMenu(null)
-                  setExpandedSpaces(prev => new Set(prev).add(s.id))
-                  setTemplateMenu({ spaceId: s.id, parentId: null, x, y })
-                }}
-              >
-                <span className="mn-menu-icon">📊</span>
-                <span>{editorT('sidebar.newDatabase')}</span>
-              </button>
+              {contextMenu.space.storageKind === 'local_markdown' && (
+                <button
+                  type="button"
+                  className="mn-menu-item"
+                  onClick={() => {
+                    const s = contextMenu.space
+                    setContextMenu(null)
+                    void store.rescanLocalSpace(s.id).then((ok) => { if (ok) onTreeMutated?.() })
+                  }}
+                >
+                  <span className="mn-menu-icon">↻</span>
+                  <span>{editorT('local.refreshFolder')}</span>
+                </button>
+              )}
+              {contextMenu.space.storageKind !== 'local_markdown' && (
+                <button
+                  type="button"
+                  className="mn-menu-item"
+                  onClick={() => {
+                    const s = contextMenu.space
+                    const { x, y } = contextMenu
+                    setContextMenu(null)
+                    setExpandedSpaces(prev => new Set(prev).add(s.id))
+                    setTemplateMenu({ spaceId: s.id, parentId: null, x, y })
+                  }}
+                >
+                  <span className="mn-menu-icon">📊</span>
+                  <span>{editorT('sidebar.newDatabase')}</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="mn-menu-item"
@@ -1206,13 +1266,16 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
                 onClick={() => {
                   const s = contextMenu.space
                   setContextMenu(null)
-                  if (window.confirm(editorT('sidebar.deleteSpaceConfirm'))) {
+                  const msg = s.storageKind === 'local_markdown'
+                    ? editorT('local.unmountConfirm')
+                    : editorT('sidebar.deleteSpaceConfirm')
+                  if (window.confirm(msg)) {
                     void handleDeleteSpace(s)
                   }
                 }}
               >
                 <span className="mn-menu-icon">🗑️</span>
-                <span>{editorT('sidebar.deleteSpace')}</span>
+                <span>{contextMenu.space.storageKind === 'local_markdown' ? editorT('local.unmountSpace') : editorT('sidebar.deleteSpace')}</span>
               </button>
             </>
           )}

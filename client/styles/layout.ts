@@ -218,6 +218,11 @@ export const LAYOUT_STYLES = `
   flex-shrink: 0;
 }
 
+.mn-space-badge.md {
+  background: color-mix(in srgb, #0f766e 14%, transparent);
+  color: #0f766e;
+}
+
 .mn-row-actions {
   display: flex;
   align-items: center;

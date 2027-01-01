@@ -358,6 +358,8 @@ function registerFootnoteUsage(ctx, id) {
   return num
 }
 
+const OBSIDIAN_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|bmp|avif)$/i
+
 function resolveImgNode(src, alt, title, ctx, href = '') {
   let finalSrc = src
   if (ctx?.resolveImage && src) {
@@ -508,8 +510,24 @@ function parseInline(text, ctx) {
       }
     }
 
-    // 4. Image ![alt](src)
+    // 4. Image ![alt](src) or Obsidian image embed ![[path.png|alt]]
     if (ch === '!' && source[i + 1] === '[') {
+      if (source[i + 2] === '[') {
+        const obsImg = /^!\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]/.exec(source.slice(i))
+        if (obsImg) {
+          const targetPath = obsImg[1].trim()
+          if (OBSIDIAN_IMAGE_EXT_RE.test(targetPath)) {
+            const alt = (obsImg[2] ?? '').trim() || targetPath
+            flushBuffer()
+            nodes.push(resolveImgNode(targetPath, alt, null, ctx))
+            i += obsImg[0].length
+            continue
+          }
+          buffer += obsImg[0]
+          i += obsImg[0].length
+          continue
+        }
+      }
       const img = /^!\[([^\]]*)\]\(([^)]*)\)/.exec(source.slice(i))
       if (img) {
         flushBuffer()
@@ -939,7 +957,11 @@ function isBlockquoteStart(line) {
 }
 
 function isImageLine(line) {
-  return /^\s*(?:\[!\[([^\]]*)\]\(([^)]*)\)\]\(([^)]*)\)|!\[([^\]]*)\]\(([^)]*)\))\s*$/.test(line)
+  if (/^\s*(?:\[!\[([^\]]*)\]\(([^)]*)\)\]\(([^)]*)\)|!\[([^\]]*)\]\(([^)]*)\))\s*$/.test(line)) {
+    return true
+  }
+  const obs = /^\s*!\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]\s*$/.exec(line)
+  return Boolean(obs && OBSIDIAN_IMAGE_EXT_RE.test(obs[1].trim()))
 }
 
 function isTocLine(line) {
@@ -1440,6 +1462,14 @@ function parseBlocks(lines, ctx) {
     if (imageMatch) {
       const target = parseLinkTarget(imageMatch[2])
       content.push(resolveImgNode(target.href, imageMatch[1] ?? '', target.title, ctx))
+      i += 1
+      continue
+    }
+    const obsImageMatch = /^\s*!\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]\s*$/.exec(line)
+    if (obsImageMatch && OBSIDIAN_IMAGE_EXT_RE.test(obsImageMatch[1].trim())) {
+      const targetPath = obsImageMatch[1].trim()
+      const alt = (obsImageMatch[2] ?? '').trim() || targetPath
+      content.push(resolveImgNode(targetPath, alt, null, ctx))
       i += 1
       continue
     }

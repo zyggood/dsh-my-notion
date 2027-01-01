@@ -15,6 +15,7 @@
 - **版本历史、页面锁定与模板**：`page_revisions` 表支持自动节流快照、AI/Agent 编辑前与恢复前强制快照、逐行 Diff 抽屉与一键恢复；支持 `is_locked` 只读锁定；任意页面可存为模板并在新建页面或数据库行时一键套用。
 - **交互式知识图谱**：零依赖 SVG 力导向图谱，融合 `page_links` 与 `database_relations`，支持空间过滤、节点搜索与隐藏孤立节点。
 - **多视图数据库**：支持 **表格（Table）**、**看板（Board，拖拽分组与排序）**、**画廊（Gallery）**、**列表（List）**、**日历（Calendar）** 与 **图表（Chart：柱状/折线/环形图，支持点击下钻）** 六种视图，内置 13 种基础属性类型（`title`、`text`、`number`、`select`、`multi_select`、`status`、`date`、`checkbox`、`url`、`relation`、`files`、`created_time`、`updated_time`）、**公式（Formula）**（安全递归下降解析器，零 `eval`）、**关联汇总（Rollup）**（批量 SQL 聚合，无 N+1）与 **AI 自动填充（`ai_autofill`）**，支持 AND/OR 组合筛选、条件格式行高亮、多列排序、表格列底部汇总统计、关联视图（`/linkedDatabase`）、侧边预览抽屉（Side Peek）、行模板与分页 SQL 查询。**空白数据库**、**任务看板（模板）** 与 **笔记库（模板）** 底层完全一致，后两者只是预置了属性列与示例行的模板，创建后可自由增删改。
+- **本地 Markdown 文件夹直连空间**：可直接挂载任意本地目录（如代码仓库 `docs/` 或 Obsidian 库），与 SQLite 空间并存，无需导入导出且不在挂载目录写入任何元数据文件。支持 **富文本 / 源码 / 分屏** 三模式切换（`Cmd/Ctrl+Shift+M`）、源码字节级直写、YAML Frontmatter 与 BOM/换行符原样保留、相对路径与 Obsidian `![[image.png]]` 图片解析/上传、外部修改自动同步与冲突提示（重新加载 / 覆盖磁盘）、暂存于 `~/.dsh/state/my-notion/local-trash/` 的可恢复回收站、`[[双向链接]]` / 反向链接 / 知识图谱、中英文搜索及 DSH Agent 工具读写。移除空间挂载绝不会删除本地磁盘文件。
 - **数据可移植与备份**：支持单页复制/下载为 Markdown、导出自包含 **ZIP / 文件夹**、拖拽导入（**Markdown / ZIP / CSV 转数据库**），以及带 SHA-256 清单与 `PRAGMA integrity_check` 校验的 SQLite 在线备份与可视化快照扫描/校验/一键恢复向导（自动创建安全回滚备份并热重开 SQLite）。
 - **快速切换**：在 My Notion 面板内按 `Cmd/Ctrl+Shift+K`（或点击目录树/顶栏搜索图标）跨空间搜索页面并高亮匹配片段。
 - **DSH 原生 AI 联动**：支持编辑器内 `/ai` 指令与划词 AI 操作（可选模型切换）、数据库 `ai_autofill` 自动填充列（单元格与批量）、原生 `@My Notion` 引用源与可点击引用芯片、一键 Ask DSH AI，以及 8 个内置 Agent 工具（`my_notion_list_spaces`、`my_notion_search`、`my_notion_get_page`、`my_notion_create_page`、`my_notion_append_page`、`my_notion_query_database`、`my_notion_upsert_database_row`、`my_notion_trash_page`）。
@@ -26,4 +27,6 @@
 - `workspace.sqlite` — 空间（含可选 `bound_workspace_path`）、多级嵌套页面（含 `is_locked`）、`page_revisions`、`templates`、数据库、视图、属性值、关联关系、页面链接与 FTS5 搜索索引。
 - `assets/` — 按 SHA-256 去重的图片（10 MiB 上限）与通用文件/PDF 附件（25 MiB 上限，白名单 MIME）。
 
-全部 58 条 HTTP 路由均通过 DSH 原生 `connection.fetch.register` 注册在 `/api/dsh-my-notion/*` 下，继承宿主鉴权。
+- `local-trash/` — 本地 Markdown 文件夹空间移入回收站的文件暂存区（保证挂载目录本身绝对干净）。
+
+全部 63 条 HTTP 路由均通过 DSH 原生 `connection.fetch.register` 注册在 `/api/dsh-my-notion/*` 下，继承宿主鉴权。

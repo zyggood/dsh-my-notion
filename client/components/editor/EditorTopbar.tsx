@@ -21,6 +21,11 @@ interface EditorTopbarProps {
   isFullWidth: boolean
   isLocked?: boolean
   outlineOpen?: boolean
+  editorMode?: 'rich' | 'source' | 'split'
+  onChangeEditorMode?: (mode: 'rich' | 'source' | 'split') => void
+  isLocalMarkdown?: boolean
+  localRelPath?: string | null
+  onReloadFromDisk?: () => void
   sidebarCollapsed: boolean
   topbarLeading: JSX.Element | null
   topbarExtra: JSX.Element | null
@@ -58,6 +63,10 @@ export function EditorTopbar({
   isFullWidth,
   isLocked = false,
   outlineOpen = false,
+  editorMode = 'rich',
+  onChangeEditorMode,
+  isLocalMarkdown = false,
+  onReloadFromDisk,
   sidebarCollapsed,
   topbarLeading,
   topbarExtra,
@@ -123,6 +132,23 @@ export function EditorTopbar({
         <span className={`mn-save-status${saveStatus === 'error' ? ' error' : ''}`}>
           {saveLabel}
         </span>
+        {onChangeEditorMode && (
+          <div className="mn-mode-switch mn-no-drag" role="tablist" aria-label={t('editor.modeLabel')}>
+            {(['rich', 'source', 'split'] as const).map(m => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={editorMode === m}
+                className={`mn-mode-btn${editorMode === m ? ' active' : ''}`}
+                title={`${t(`editor.mode.${m}`)} (Ctrl+Shift+M)`}
+                onClick={() => onChangeEditorMode(m)}
+              >
+                {t(`editor.mode.${m}`)}
+              </button>
+            ))}
+          </div>
+        )}
         {topbarExtra}
         {onAskDshAi && (
           <button
@@ -136,7 +162,7 @@ export function EditorTopbar({
             <span>{t('ai.askDsh')}</span>
           </button>
         )}
-        {onToggleOutline && (
+        {onToggleOutline && editorMode === 'rich' && (
           <button
             type="button"
             className={`mn-icon-btn${outlineOpen ? ' fav-active' : ''}`}
@@ -147,7 +173,7 @@ export function EditorTopbar({
             ☰
           </button>
         )}
-        {onOpenRevisions && (
+        {!isLocalMarkdown && onOpenRevisions && (
           <button
             type="button"
             className="mn-icon-btn"
@@ -158,7 +184,7 @@ export function EditorTopbar({
             🕘
           </button>
         )}
-        {onToggleLock && (
+        {!isLocalMarkdown && onToggleLock && (
           <button
             type="button"
             className={`mn-icon-btn${isLocked ? ' fav-active' : ''}`}
@@ -169,17 +195,19 @@ export function EditorTopbar({
             {isLocked ? '🔒' : '🔓'}
           </button>
         )}
-        <button
-          type="button"
-          className={`mn-icon-btn${isFavorite ? ' fav-active' : ''}`}
-          title={isFavorite ? t('page.unfavorite') : t('page.favorite')}
-          aria-label={isFavorite ? t('page.unfavorite') : t('page.favorite')}
-          onClick={onToggleFavorite}
-        >
-          <svg width="15" height="15" viewBox="0 0 16 16" fill={isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" aria-hidden="true">
-            <path d="M8 2.1l1.78 3.6 3.98.58-2.88 2.8.68 3.96L8 11.17l-3.56 1.87.68-3.96-2.88-2.8 3.98-.58L8 2.1z" />
-          </svg>
-        </button>
+        {!isLocalMarkdown && (
+          <button
+            type="button"
+            className={`mn-icon-btn${isFavorite ? ' fav-active' : ''}`}
+            title={isFavorite ? t('page.unfavorite') : t('page.favorite')}
+            aria-label={isFavorite ? t('page.unfavorite') : t('page.favorite')}
+            onClick={onToggleFavorite}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill={isFavorite ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 2.1l1.78 3.6 3.98.58-2.88 2.8.68 3.96L8 11.17l-3.56 1.87.68-3.96-2.88-2.8 3.98-.58L8 2.1z" />
+            </svg>
+          </button>
+        )}
         <div style={{ position: 'relative' }} onClick={e => e.stopPropagation()}>
           <button
             type="button"
@@ -219,7 +247,7 @@ export function EditorTopbar({
                   <span>{t('ai.askDsh')}</span>
                 </button>
               )}
-              {onSaveAsTemplate && (
+              {!isLocalMarkdown && onSaveAsTemplate && (
                 <button
                   type="button"
                   className="mn-menu-item"
@@ -230,6 +258,19 @@ export function EditorTopbar({
                 >
                   <span className="mn-menu-icon">📑</span>
                   <span>{t('tpl.saveAsTemplate')}</span>
+                </button>
+              )}
+              {isLocalMarkdown && onReloadFromDisk && (
+                <button
+                  type="button"
+                  className="mn-menu-item"
+                  onClick={() => {
+                    onCloseActionsMenu()
+                    onReloadFromDisk()
+                  }}
+                >
+                  <span className="mn-menu-icon">↻</span>
+                  <span>{t('local.reloadFromDisk')}</span>
                 </button>
               )}
               <button type="button" className="mn-menu-item" onClick={onCopyMarkdown}>
