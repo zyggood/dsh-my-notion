@@ -26,4 +26,4 @@
 - `workspace.sqlite` — 空间（含可选 `bound_workspace_path`）、多级嵌套页面（含 `is_locked`）、`page_revisions`、`templates`、数据库、视图、属性值、关联关系、页面链接与 FTS5 搜索索引。
 - `assets/` — 按 SHA-256 去重的图片（10 MiB 上限）与通用文件/PDF 附件（25 MiB 上限，白名单 MIME）。
 
-全部 53 条 HTTP 路由均通过 DSH 原生 `connection.fetch.register` 注册在 `/api/dsh-my-notion/*` 下，继承宿主鉴权。
+全部 58 条 HTTP 路由均通过 DSH 原生 `connection.fetch.register` 注册在 `/api/dsh-my-notion/*` 下，继承宿主鉴权。

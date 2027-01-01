@@ -48,7 +48,9 @@ export interface ImportMarkdownResult {
 
 export interface CreateBackupResult {
   backupDir: string
-  manifestPath: string
+  manifestPath?: string
+  outputPath?: string
+  bundleBytes?: number
   manifest: {
     version: number
     createdAt: string
@@ -58,6 +60,44 @@ export interface CreateBackupResult {
     assetCount: number
     assets: Array<{ path: string; sha256?: string; size?: number }>
   }
+}
+
+export interface BackupArchiveInspectResult {
+  valid: boolean
+  filename: string
+  manifest: CreateBackupResult['manifest']
+  sqliteSha256: string
+  integrityCheck: string
+  assetsChecked: number
+}
+
+export interface NativeDialogFilter {
+  name: string
+  extensions: string[]
+}
+
+export interface NativeDialogResult {
+  cancelled: boolean
+  path: string | null
+}
+
+export interface ExportZipDownloadResult {
+  bytes: Uint8Array
+  filename: string
+  pagesExported: number
+  databasesExported: number
+  assetsCopied: number
+  filesWritten: number
+  bundleBytes: number
+}
+
+export interface BackupZipDownloadResult {
+  bytes: Uint8Array
+  filename: string
+  spaceCount: number
+  pageCount: number
+  assetCount: number
+  bundleBytes: number
 }
 
 export interface BackupListItem {
@@ -397,8 +437,18 @@ export const notionApi = {
     return postJson<{ purgedCount: number }>('/api/dsh-my-notion/pages/trash-empty', {})
   },
 
-  exportMarkdown(id: string) {
-    return postJson<{ id: string; title: string; markdown: string }>('/api/dsh-my-notion/pages/markdown', { id })
+  exportMarkdown(id: string, outputPath?: string) {
+    return postJson<{ id: string; title: string; markdown: string; outputPath?: string }>(
+      '/api/dsh-my-notion/pages/markdown',
+      outputPath ? { id, outputPath } : { id },
+    )
+  },
+
+  exportMarkdownEnvelope(id: string, outputPath?: string) {
+    return postEnvelope<{ id: string; title: string; markdown: string; outputPath?: string }>(
+      '/api/dsh-my-notion/pages/markdown',
+      outputPath ? { id, outputPath } : { id },
+    )
   },
 
   search(query: string, opts: { spaceId?: string; limit?: number } = {}, signal?: AbortSignal) {
@@ -426,11 +476,172 @@ export const notionApi = {
     scope: 'page' | 'space' | 'all'
     pageId?: string | null
     spaceId?: string | null
-    targetDir: string
+    targetDir?: string
+    outputPath?: string
     includeAssets?: boolean
     format?: 'zip' | 'folder'
   }) {
     return postEnvelope<ExportFolderResult>('/api/dsh-my-notion/portability/export', input)
+  },
+
+  async exportZipDownload(input: {
+    scope: 'page' | 'space' | 'all'
+    pageId?: string | null
+    spaceId?: string | null
+    includeAssets?: boolean
+  }): Promise<ApiEnvelope<ExportZipDownloadResult>> {
+    try {
+      const res = await fetch('/api/dsh-my-notion/portability/export-download', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      })
+      const contentType = res.headers.get('content-type') || ''
+      if (!res.ok || contentType.includes('application/json')) {
+        const envelope = await res.json().catch(() => null)
+        const error = envelope?.error
+        return {
+          ok: false,
+          error: {
+            code: typeof error?.code === 'string' ? error.code : `http-${res.status}`,
+            message: typeof error?.message === 'string' ? error.message : `HTTP ${res.status}`,
+          },
+        }
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      const rawName = res.headers.get('x-mn-filename') || 'export.zip'
+      let filename = 'export.zip'
+      try { filename = decodeURIComponent(rawName) } catch { filename = rawName }
+      return {
+        ok: true,
+        value: {
+          bytes,
+          filename,
+          pagesExported: Number(res.headers.get('x-mn-pages') ?? 0),
+          databasesExported: Number(res.headers.get('x-mn-databases') ?? 0),
+          assetsCopied: Number(res.headers.get('x-mn-assets') ?? 0),
+          filesWritten: Number(res.headers.get('x-mn-files') ?? 0),
+          bundleBytes: bytes.byteLength,
+        },
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: {
+          code: 'network-error',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      }
+    }
+  },
+
+  async backupZipDownload(): Promise<ApiEnvelope<BackupZipDownloadResult>> {
+    try {
+      const res = await fetch('/api/dsh-my-notion/portability/backup-download', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      })
+      const contentType = res.headers.get('content-type') || ''
+      if (!res.ok || contentType.includes('application/json')) {
+        const envelope = await res.json().catch(() => null)
+        const error = envelope?.error
+        return {
+          ok: false,
+          error: {
+            code: typeof error?.code === 'string' ? error.code : `http-${res.status}`,
+            message: typeof error?.message === 'string' ? error.message : `HTTP ${res.status}`,
+          },
+        }
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      const rawName = res.headers.get('x-mn-filename') || 'my-notion-backup.zip'
+      let filename = 'my-notion-backup.zip'
+      try { filename = decodeURIComponent(rawName) } catch { filename = rawName }
+      return {
+        ok: true,
+        value: {
+          bytes,
+          filename,
+          spaceCount: Number(res.headers.get('x-mn-spaces') ?? 0),
+          pageCount: Number(res.headers.get('x-mn-pages') ?? 0),
+          assetCount: Number(res.headers.get('x-mn-assets') ?? 0),
+          bundleBytes: bytes.byteLength,
+        },
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: {
+          code: 'network-error',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      }
+    }
+  },
+
+  async inspectBackupUpload(file: File): Promise<ApiEnvelope<BackupArchiveInspectResult>> {
+    try {
+      const params = new URLSearchParams({ filename: file.name || 'backup.zip' })
+      const res = await fetch(`/api/dsh-my-notion/portability/backup-upload-inspect?${params.toString()}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: file,
+      })
+      const envelope = await res.json().catch(() => null)
+      if (!envelope || typeof envelope !== 'object') {
+        return { ok: false, error: { code: 'invalid-response', message: `HTTP ${res.status}` } }
+      }
+      if (envelope.ok) return { ok: true, value: envelope.value as BackupArchiveInspectResult }
+      const error = (envelope as { error?: { code?: unknown; message?: unknown } }).error
+      return {
+        ok: false,
+        error: {
+          code: typeof error?.code === 'string' ? error.code : 'request-failed',
+          message: typeof error?.message === 'string' ? error.message : `HTTP ${res.status}`,
+        },
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: {
+          code: 'network-error',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      }
+    }
+  },
+
+  async restoreBackupUpload(file: File): Promise<ApiEnvelope<RestoreBackupResult>> {
+    try {
+      const params = new URLSearchParams({ filename: file.name || 'backup.zip' })
+      const res = await fetch(`/api/dsh-my-notion/portability/backup-upload-restore?${params.toString()}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: file,
+      })
+      const envelope = await res.json().catch(() => null)
+      if (!envelope || typeof envelope !== 'object') {
+        return { ok: false, error: { code: 'invalid-response', message: `HTTP ${res.status}` } }
+      }
+      if (envelope.ok) return { ok: true, value: envelope.value as RestoreBackupResult }
+      const error = (envelope as { error?: { code?: unknown; message?: unknown } }).error
+      return {
+        ok: false,
+        error: {
+          code: typeof error?.code === 'string' ? error.code : 'request-failed',
+          message: typeof error?.message === 'string' ? error.message : `HTTP ${res.status}`,
+        },
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: {
+          code: 'network-error',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      }
+    }
   },
 
   syncMirror(input: {
@@ -494,8 +705,18 @@ export const notionApi = {
     }
   },
 
-  createBackup(input: { targetDir: string }) {
+  createBackup(input: { targetDir?: string; outputPath?: string }) {
     return postEnvelope<CreateBackupResult>('/api/dsh-my-notion/portability/backup', input)
+  },
+
+  openNativeDialog(input: {
+    mode: 'save' | 'open' | 'folder'
+    title?: string
+    defaultName?: string
+    initialDir?: string
+    filters?: NativeDialogFilter[]
+  }) {
+    return postEnvelope<NativeDialogResult>('/api/dsh-my-notion/fs/native-dialog', input)
   },
 
   listDirectories(input: { dir?: string; showHidden?: boolean; includeExtensions?: string[] } = {}) {

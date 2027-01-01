@@ -5,7 +5,8 @@
 import type React from 'react'
 import { useEffect, useRef, useState } from 'react'
 
-import { notionApi, type BackupListItem } from '../api'
+import { notionApi, type BackupArchiveInspectResult, type BackupListItem } from '../api'
+import { pickNativeFolder, sanitizeSuggestedFilename, saveFileWithNativeDialog } from '../lib/native-save'
 import { collectDroppedImport, collectFilesFromInput, type DroppedImport } from '../lib/store-zip'
 import type { SpaceItem, TFn } from '../types'
 import { FolderPickerDialog } from './FolderPickerDialog'
@@ -63,7 +64,8 @@ interface PortabilityExportOpts {
   scope: ExportScope
   pageId?: string | null
   spaceId?: string | null
-  targetDir: string
+  targetDir?: string
+  outputPath?: string
   includeAssets: boolean
   format: 'folder' | 'zip'
 }
@@ -74,7 +76,8 @@ interface PortabilityImportOpts {
 }
 
 interface PortabilityBackupOpts {
-  targetDir: string
+  targetDir?: string
+  outputPath?: string
 }
 
 interface PortabilityResultValue {
@@ -105,6 +108,7 @@ interface DataPortabilityModalProps {
   spaces: SpaceItem[]
   activeSpaceId: string | null
   activePageId: string | null
+  activePageTitle?: string | null
   t: TFn
   onClose: () => void
   onExport: (opts: PortabilityExportOpts) => Promise<PortabilityResponse>
@@ -147,6 +151,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     spaces,
     activeSpaceId,
     activePageId,
+    activePageTitle,
     t,
     onClose,
     onExport,
@@ -169,14 +174,12 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
   const [scope, setScope] = useState<ExportScope>(activePageId ? 'page' : activeSpaceId ? 'space' : 'all')
   const [exportFormat, setExportFormat] = useState<ExportFormat>(() => readSavedExportFormat())
   const [importSpaceId, setImportSpaceId] = useState(activeSpaceId ?? spaces[0]?.id ?? '')
-  const [dirByTab, setDirByTab] = useState<Record<PortabilityTab, string>>(() => ({
-    export: readSavedDir('export'),
-    import: readSavedDir('import'),
-    backup: readSavedDir('backup'),
-  }))
   const [pickerOpen, setPickerOpen] = useState(false)
   const pickerClosedAtRef = useRef(0)
+  const pendingFolderActionRef = useRef<'export-folder' | 'import-folder' | 'scan-backups' | null>(null)
+  const autoImportOnFilePickRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null)
   const dragDepthRef = useRef(0)
   const [droppedItem, setDroppedItem] = useState<DroppedImport | null>(null)
   const [isDragging, setIsDragging] = useState(false)
@@ -189,6 +192,10 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
   const [snapshotsLoading, setSnapshotsLoading] = useState(false)
   const [snapshotMsg, setSnapshotMsg] = useState<string | null>(null)
   const [confirmRestoreDir, setConfirmRestoreDir] = useState<string | null>(null)
+  const [stagedBackupFile, setStagedBackupFile] = useState<File | null>(null)
+  const [stagedBackupInfo, setStagedBackupInfo] = useState<BackupArchiveInspectResult | null>(null)
+  const [stagedBackupChecking, setStagedBackupChecking] = useState(false)
+  const [stagedBackupError, setStagedBackupError] = useState<string | null>(null)
 
   const loadSnapshots = async (dir: string) => {
     const clean = dir.trim()
@@ -257,15 +264,74 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     }
   }
 
-  const currentDir = dirByTab[tab] ?? ''
-  const setCurrentDir = (nextDir: string) => {
-    setDirByTab(prev => ({ ...prev, [tab]: nextDir }))
-    writeSavedDir(tab, nextDir.trim())
-    if (tab === 'import' && nextDir.trim()) {
-      setDroppedItem(null)
-      setDropError(null)
-    }
+  const handleSelectBackupFile = async (file: File) => {
+    setStagedBackupFile(file)
+    setStagedBackupInfo(null)
+    setStagedBackupError(null)
+    setStagedBackupChecking(true)
+    setSnapshotMsg(null)
     setResult(null)
+    try {
+      const res = await notionApi.inspectBackupUpload(file)
+      if (res.ok) {
+        setStagedBackupInfo(res.value)
+      } else {
+        setStagedBackupError(res.error.message)
+      }
+    } catch (err) {
+      setStagedBackupError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setStagedBackupChecking(false)
+    }
+  }
+
+  const handleConfirmRestoreUpload = async () => {
+    if (!stagedBackupFile || !stagedBackupInfo?.valid || busy) return
+    setBusy(true)
+    setSnapshotMsg(null)
+    try {
+      const res = await notionApi.restoreBackupUpload(stagedBackupFile)
+      if (res.ok) {
+        setResult({
+          ok: true,
+          title: text('port.restoreSuccess', 'Backup restored'),
+          lines: [
+            res.value.restoredFrom,
+            ...(res.value.safetyBackupDir ? [`${text('port.safetyBackup', 'Safety backup')}: ${res.value.safetyBackupDir}`] : []),
+          ],
+        })
+        setStagedBackupFile(null)
+        setStagedBackupInfo(null)
+        setStagedBackupError(null)
+        onRestored?.()
+      } else {
+        setResult({
+          ok: false,
+          title: text('port.restoreFailed', 'Restore failed'),
+          lines: [res.error.message],
+        })
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleBrowseLegacyBackupFolder = async () => {
+    if (busy || snapshotsLoading) return
+    setSnapshotMsg(null)
+    const picked = await pickNativeFolder({
+      title: text('port.dialogChooseBackupFolder', '选择历史备份文件夹'),
+      initialDir: readSavedDir('backup') || undefined,
+    })
+    if (picked.status === 'selected') {
+      writeSavedDir('backup', picked.path)
+      void loadSnapshots(picked.path)
+    } else if (picked.status === 'unavailable') {
+      pendingFolderActionRef.current = 'scan-backups'
+      setPickerOpen(true)
+    } else if (picked.status === 'error') {
+      setSnapshotMsg(picked.message)
+    }
   }
 
   useEffect(() => {
@@ -300,7 +366,8 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
 
   const actionDisabled = busy
     || dropParsing
-    || (tab === 'import' ? !importSpaceId || (!droppedItem && !currentDir.trim()) : !currentDir.trim())
+    || stagedBackupChecking
+    || (tab === 'import' ? !importSpaceId : false)
     || (tab === 'export' ? !scopeReady : false)
 
   const describeSuccess = (activeTab: PortabilityTab, value?: PortabilityResultValue): ResultView => {
@@ -329,7 +396,11 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
       lines.push(text('port.assetsImported', 'Imported assets') + `: ${Number(value.assetsImported ?? 0)}`)
       if (value.skipped !== undefined) lines.push(text('port.skipped', 'Skipped') + `: ${Number(value.skipped ?? 0)}`)
     } else if (activeTab === 'backup' && value) {
-      if (value.backupDir) lines.push(String(value.backupDir))
+      if (value.outputPath) lines.push(String(value.outputPath))
+      else if (value.backupDir) lines.push(String(value.backupDir))
+      if (typeof value.bundleBytes === 'number') {
+        lines.push(text('port.bundleSize', 'Archive size') + `: ${formatBytes(value.bundleBytes)}`)
+      }
       if (value.manifest) {
         lines.push(text('port.backupPages', 'Pages') + `: ${Number(value.manifest.pageCount ?? 0)}`)
         lines.push(text('port.backupAssets', 'Assets') + `: ${Number(value.manifest.assetCount ?? 0)}`)
@@ -338,39 +409,29 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     return { ok: true, title: summary, lines }
   }
 
-  const runAction = async () => {
-    if (busy || dropParsing || Date.now() - pickerClosedAtRef.current < 300) return
+  const buildExportSuggestedName = (): string => {
+    if (scope === 'page') {
+      return sanitizeSuggestedFilename(activePageTitle || 'page', 'zip')
+    }
+    if (scope === 'space') {
+      const spaceName = spaces.find(s => s.id === activeSpaceId)?.name || 'space'
+      return sanitizeSuggestedFilename(spaceName, 'zip')
+    }
+    return sanitizeSuggestedFilename(`my-notion-export-${new Date().toISOString().slice(0, 10)}`, 'zip')
+  }
+
+  const executeFolderExport = async (targetDir: string) => {
     setBusy(true)
     setResult(null)
     try {
-      let response: PortabilityResponse
-      if (tab === 'export') {
-        response = await onExport({
-          scope,
-          ...(scope === 'page' ? { pageId: activePageId } : {}),
-          ...(scope === 'space' ? { spaceId: activeSpaceId } : {}),
-          targetDir: currentDir.trim(),
-          includeAssets,
-          format: exportFormat,
-        })
-      } else if (tab === 'import') {
-        if (droppedItem) {
-          response = await onImportUpload({
-            spaceId: importSpaceId,
-            filename: droppedItem.filename,
-            kind: droppedItem.kind,
-            bytes: droppedItem.bytes,
-          })
-        } else {
-          response = await onImportMarkdown({
-            spaceId: importSpaceId,
-            sourcePath: currentDir.trim(),
-          })
-        }
-      } else {
-        response = await onCreateBackup({ targetDir: currentDir.trim() })
-      }
-
+      const response = await onExport({
+        scope,
+        ...(scope === 'page' ? { pageId: activePageId } : {}),
+        ...(scope === 'space' ? { spaceId: activeSpaceId } : {}),
+        targetDir: targetDir.trim(),
+        includeAssets,
+        format: 'folder',
+      })
       if (!response || typeof response !== 'object') {
         setResult({
           ok: false,
@@ -384,7 +445,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
           lines: [errorMessage(response.error)],
         })
       } else {
-        setResult(describeSuccess(tab, response.value))
+        setResult(describeSuccess('export', response.value))
       }
     } catch (error) {
       setResult({
@@ -395,6 +456,290 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     } finally {
       setBusy(false)
     }
+  }
+
+  const executeUploadImport = async (item: DroppedImport) => {
+    setBusy(true)
+    setResult(null)
+    try {
+      const response = await onImportUpload({
+        spaceId: importSpaceId,
+        filename: item.filename,
+        kind: item.kind,
+        bytes: item.bytes,
+      })
+      if (!response || typeof response !== 'object') {
+        setResult({
+          ok: false,
+          title: text('port.failed', 'Operation failed'),
+          lines: [text('port.emptyResponse', 'The host returned an empty response.')],
+        })
+      } else if (response.ok === false) {
+        setResult({
+          ok: false,
+          title: text('port.failed', 'Operation failed'),
+          lines: [errorMessage(response.error)],
+        })
+      } else {
+        setDroppedItem(null)
+        setResult(describeSuccess('import', response.value))
+      }
+    } catch (error) {
+      setResult({
+        ok: false,
+        title: text('port.failed', 'Operation failed'),
+        lines: [errorMessage(error)],
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const executeFolderImport = async (sourcePath: string) => {
+    setBusy(true)
+    setResult(null)
+    try {
+      const response = await onImportMarkdown({
+        spaceId: importSpaceId,
+        sourcePath: sourcePath.trim(),
+      })
+      if (!response || typeof response !== 'object') {
+        setResult({
+          ok: false,
+          title: text('port.failed', 'Operation failed'),
+          lines: [text('port.emptyResponse', 'The host returned an empty response.')],
+        })
+      } else if (response.ok === false) {
+        setResult({
+          ok: false,
+          title: text('port.failed', 'Operation failed'),
+          lines: [errorMessage(response.error)],
+        })
+      } else {
+        setDroppedItem(null)
+        setResult(describeSuccess('import', response.value))
+      }
+    } catch (error) {
+      setResult({
+        ok: false,
+        title: text('port.failed', 'Operation failed'),
+        lines: [errorMessage(error)],
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleImportFromFolder = async () => {
+    if (busy || dropParsing || !importSpaceId) return
+    setResult(null)
+    setDropError(null)
+    const picked = await pickNativeFolder({
+      title: text('port.dialogChooseImportFolder', '选择要导入的文件夹'),
+      initialDir: readSavedDir('import') || undefined,
+    })
+    if (picked.status === 'cancelled') return
+    if (picked.status === 'unavailable') {
+      pendingFolderActionRef.current = 'import-folder'
+      setPickerOpen(true)
+      return
+    }
+    if (picked.status === 'error') {
+      setResult({
+        ok: false,
+        title: text('port.failed', 'Operation failed'),
+        lines: [picked.message],
+      })
+      return
+    }
+    writeSavedDir('import', picked.path)
+    await executeFolderImport(picked.path)
+  }
+
+  const runAction = async () => {
+    if (busy || dropParsing || stagedBackupChecking || Date.now() - pickerClosedAtRef.current < 300) return
+    setResult(null)
+
+    if (tab === 'export') {
+      if (exportFormat === 'folder') {
+        const picked = await pickNativeFolder({
+          title: text('port.dialogChooseExportFolder', '选择导出文件夹'),
+          initialDir: readSavedDir('export') || undefined,
+        })
+        if (picked.status === 'cancelled') return
+        if (picked.status === 'unavailable') {
+          pendingFolderActionRef.current = 'export-folder'
+          setPickerOpen(true)
+          return
+        }
+        if (picked.status === 'error') {
+          setResult({
+            ok: false,
+            title: text('port.failed', 'Operation failed'),
+            lines: [picked.message],
+          })
+          return
+        }
+        writeSavedDir('export', picked.path)
+        await executeFolderExport(picked.path)
+        return
+      }
+
+      setBusy(true)
+      try {
+        const suggestedName = buildExportSuggestedName()
+        const saveRes = await saveFileWithNativeDialog<PortabilityResultValue>({
+          id: 'dsh-my-notion-export',
+          title: text('port.dialogSaveExport', '导出 Markdown 压缩包'),
+          suggestedName,
+          extension: 'zip',
+          mimeType: 'application/zip',
+          filterName: 'ZIP Archive',
+          initialDir: readSavedDir('export') || undefined,
+          onDirectoryPicked: (dir) => {
+            writeSavedDir('export', dir)
+          },
+          saveToHostPath: async (outputPath) => {
+            const response = await onExport({
+              scope,
+              ...(scope === 'page' ? { pageId: activePageId } : {}),
+              ...(scope === 'space' ? { spaceId: activeSpaceId } : {}),
+              outputPath,
+              includeAssets,
+              format: 'zip',
+            })
+            if (!response || typeof response !== 'object') {
+              return { ok: false, error: { code: 'empty-response', message: text('port.emptyResponse', 'The host returned an empty response.') } }
+            }
+            if (response.ok === false) {
+              return { ok: false, error: { code: 'export-failed', message: errorMessage(response.error) } }
+            }
+            return { ok: true, value: response.value ?? {} }
+          },
+          fetchBytes: async () => {
+            const downloaded = await notionApi.exportZipDownload({
+              scope,
+              ...(scope === 'page' ? { pageId: activePageId } : {}),
+              ...(scope === 'space' ? { spaceId: activeSpaceId } : {}),
+              includeAssets,
+            })
+            if (!downloaded.ok) return downloaded
+            return {
+              ok: true,
+              value: {
+                bytes: downloaded.value.bytes,
+                meta: {
+                  format: 'zip',
+                  pagesExported: downloaded.value.pagesExported,
+                  databasesExported: downloaded.value.databasesExported,
+                  assetsCopied: downloaded.value.assetsCopied,
+                  filesWritten: downloaded.value.filesWritten,
+                  bundleBytes: downloaded.value.bundleBytes,
+                  outputPath: downloaded.value.filename,
+                },
+              },
+            }
+          },
+        })
+        if (!saveRes.ok) {
+          setResult({
+            ok: false,
+            title: text('port.failed', 'Operation failed'),
+            lines: [saveRes.error.message],
+          })
+        } else if (!saveRes.cancelled) {
+          setResult(describeSuccess('export', {
+            ...saveRes.meta,
+            outputPath: saveRes.savedPath || saveRes.savedName,
+          }))
+        }
+      } catch (error) {
+        setResult({
+          ok: false,
+          title: text('port.failed', 'Operation failed'),
+          lines: [errorMessage(error)],
+        })
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+
+    if (tab === 'backup') {
+      setBusy(true)
+      try {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+        const suggestedName = sanitizeSuggestedFilename(`my-notion-backup-${stamp}`, 'zip')
+        const saveRes = await saveFileWithNativeDialog<PortabilityResultValue>({
+          id: 'dsh-my-notion-backup',
+          title: text('port.dialogSaveBackup', '保存备份文件'),
+          suggestedName,
+          extension: 'zip',
+          mimeType: 'application/zip',
+          filterName: 'Backup Archive',
+          initialDir: readSavedDir('backup') || undefined,
+          onDirectoryPicked: (dir) => {
+            writeSavedDir('backup', dir)
+          },
+          saveToHostPath: async (outputPath) => {
+            const response = await onCreateBackup({ outputPath })
+            if (!response || typeof response !== 'object') {
+              return { ok: false, error: { code: 'empty-response', message: text('port.emptyResponse', 'The host returned an empty response.') } }
+            }
+            if (response.ok === false) {
+              return { ok: false, error: { code: 'backup-failed', message: errorMessage(response.error) } }
+            }
+            return { ok: true, value: response.value ?? {} }
+          },
+          fetchBytes: async () => {
+            const downloaded = await notionApi.backupZipDownload()
+            if (!downloaded.ok) return downloaded
+            return {
+              ok: true,
+              value: {
+                bytes: downloaded.value.bytes,
+                meta: {
+                  outputPath: downloaded.value.filename,
+                  bundleBytes: downloaded.value.bundleBytes,
+                  manifest: {
+                    pageCount: downloaded.value.pageCount,
+                    assetCount: downloaded.value.assetCount,
+                  },
+                },
+              },
+            }
+          },
+        })
+        if (!saveRes.ok) {
+          setResult({
+            ok: false,
+            title: text('port.failed', 'Operation failed'),
+            lines: [saveRes.error.message],
+          })
+        } else if (!saveRes.cancelled) {
+          setResult(describeSuccess('backup', {
+            ...saveRes.meta,
+            outputPath: saveRes.savedPath || saveRes.savedName,
+          }))
+        }
+      } catch (error) {
+        setResult({
+          ok: false,
+          title: text('port.failed', 'Operation failed'),
+          lines: [errorMessage(error)],
+        })
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
+
+    if (droppedItem) {
+      await executeUploadImport(droppedItem)
+      return
+    }
+    autoImportOnFilePickRef.current = true
+    fileInputRef.current?.click()
   }
 
   const tabLabel = (item: PortabilityTab): string => {
@@ -418,7 +763,7 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
 
   const actionReady = actionDisabled === false
 
-  const applyCollectedDrop = async (promise: Promise<DroppedImport | null>) => {
+  const applyCollectedDrop = async (promise: Promise<DroppedImport | null>, autoImport = false) => {
     setDropParsing(true)
     setDropError(null)
     setResult(null)
@@ -426,6 +771,11 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
       const collected = await promise
       if (!collected) {
         setDropError(text('port.dropUnsupported', '未找到可导入的 .md 文件或 .zip 压缩包。'))
+        return
+      }
+      if (autoImport && importSpaceId) {
+        setDropParsing(false)
+        await executeUploadImport(collected)
         return
       }
       setDroppedItem(collected)
@@ -617,8 +967,10 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
                 style={{ display: 'none' }}
                 onChange={(event) => {
                   const files = event.target.files
+                  const shouldAutoImport = autoImportOnFilePickRef.current
+                  autoImportOnFilePickRef.current = false
                   if (files && files.length > 0) {
-                    void applyCollectedDrop(collectFilesFromInput(files))
+                    void applyCollectedDrop(collectFilesFromInput(files), shouldAutoImport)
                   }
                   event.target.value = ''
                 }}
@@ -706,57 +1058,29 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
             </section>
           )}
 
-          <section className="mn-port-section">
-            <label className="mn-port-label" htmlFor="mn-port-dir-input">
-              {tab === 'import'
-                ? text('port.dropOrPath', '或从本机路径选择')
-                : text('port.targetDir', '目标文件夹')}
-            </label>
-            <div className="mn-port-dir-row">
+          {tab === 'import' && (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <span className="mn-port-hint">
+                {text('port.importHint', '支持单个 .md 文件、本地文件夹及 .zip 压缩包（兼容 Notion 导出包，自动还原父子页面与本地图片）。')}
+              </span>
               <button
                 type="button"
-                className="mn-port-pick-btn"
-                disabled={busy}
-                onClick={() => setPickerOpen(true)}
+                className="mn-port-secondary"
+                style={{ minHeight: 30, padding: '0 12px', fontSize: 12 }}
+                disabled={busy || dropParsing || !importSpaceId}
+                onClick={() => { void handleImportFromFolder() }}
               >
-                <span aria-hidden="true">📁</span>
-                <span>
-                  {tab === 'import'
-                    ? text('port.chooseSource', '选择文件或文件夹')
-                    : text('port.chooseFolder', '选择文件夹')}
-                </span>
+                <span aria-hidden="true">📁 </span>
+                <span>{text('port.importFolderBtn', '从文件夹导入')}</span>
               </button>
-              <input
-                id="mn-port-dir-input"
-                className="mn-port-input"
-                type="text"
-                value={currentDir}
-                onChange={event => setCurrentDir(event.target.value)}
-                placeholder={
-                  tab === 'import'
-                    ? text('port.sourceAnyPlaceholder', '选择 .md 文件、.zip 压缩包或文件夹，或粘贴路径')
-                    : text('port.targetDirPlaceholder', '点击左侧「选择文件夹」或粘贴路径')
-                }
-                disabled={busy}
-              />
-              {currentDir && !busy && (
-                <button
-                  type="button"
-                  className="mn-port-clear-btn"
-                  aria-label={text('common.close', '清除')}
-                  onClick={() => setCurrentDir('')}
-                >
-                  ✕
-                </button>
-              )}
             </div>
-          </section>
+          )}
 
           {tab === 'export' && (
             <div className="mn-port-hint">
               {exportFormat === 'zip'
-                ? text('port.exportHintZip', '在目标目录下生成单个 .zip 压缩包，内含 Markdown、数据库 CSV 与图片资源，便于分享与重新导入。')
-                : text('port.exportHintFolder', '在目标目录下自动创建独立同名子文件夹，不会把散落的文件直接放到目标目录中。')}
+                ? text('port.exportHintZip', '点击「开始导出」后弹出系统保存框，生成单个 .zip 压缩包，内含 Markdown、数据库 CSV 与图片资源，便于分享与重新导入。')
+                : text('port.exportHintFolder', '点击「开始导出」后弹出系统文件夹选择框，在所选目录下创建独立同名子文件夹，不会散落文件。')}
             </div>
           )}
 
@@ -778,23 +1102,107 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
           {tab === 'backup' && (
             <>
               <div className="mn-port-hint">
-                {text('port.backupHint', '备份包含当前 SQLite 数据库、图片资源及完整性清单。')}
+                {text('port.backupHint', '点击「创建备份」后弹出系统保存框，生成单个 .zip 备份包，内含当前 SQLite 数据库、图片资源及完整性清单。')}
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <input
+                ref={backupFileInputRef}
+                type="file"
+                accept=".zip"
+                style={{ display: 'none' }}
+                onChange={(event) => {
+                  const file = event.target.files?.[0]
+                  if (file) void handleSelectBackupFile(file)
+                  event.target.value = ''
+                }}
+              />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                   <span style={{ fontSize: 12.5, fontWeight: 600 }}>
-                    {text('port.restoreTitle', '从快照恢复')}
+                    {text('port.backupRestoreTitle', '从备份恢复')}
                   </span>
-                  <button
-                    type="button"
-                    className="mn-port-pick-btn"
-                    style={{ minHeight: 28, padding: '0 10px', fontSize: 12 }}
-                    disabled={busy || snapshotsLoading || !currentDir.trim()}
-                    onClick={() => { void loadSnapshots(currentDir) }}
-                  >
-                    {snapshotsLoading ? '...' : text('port.scanSnapshots', '扫描快照')}
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="mn-port-pick-btn"
+                      style={{ minHeight: 30, padding: '0 12px', fontSize: 12 }}
+                      disabled={busy || stagedBackupChecking}
+                      onClick={() => backupFileInputRef.current?.click()}
+                    >
+                      <span aria-hidden="true">🗜</span>
+                      <span>{text('port.chooseBackupFile', '选择备份文件 (.zip)')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="mn-port-secondary"
+                      style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
+                      disabled={busy || snapshotsLoading}
+                      onClick={() => { void handleBrowseLegacyBackupFolder() }}
+                    >
+                      {snapshotsLoading ? '...' : text('port.restoreFromFolder', '从历史备份文件夹恢复')}
+                    </button>
+                  </div>
                 </div>
+
+                {stagedBackupFile && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      border: stagedBackupError
+                        ? '1px solid rgba(220, 38, 38, 0.35)'
+                        : '1px solid var(--dsw-alias-line-l1, rgba(15, 23, 42, 0.14))',
+                      background: stagedBackupError
+                        ? 'rgba(220, 38, 38, 0.06)'
+                        : 'var(--dsw-alias-bg-layer-2, rgba(15, 23, 42, 0.03))',
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {stagedBackupFile.name}
+                        </div>
+                        <div style={{ opacity: 0.72, fontSize: 11.5, marginTop: 2 }}>
+                          {stagedBackupChecking
+                            ? text('port.backupChecking', '正在校验备份文件…')
+                            : stagedBackupError
+                              ? `${text('port.integrityFailed', 'Integrity check failed')}: ${stagedBackupError}`
+                              : stagedBackupInfo
+                                ? `${new Date(stagedBackupInfo.manifest.createdAt).toLocaleString()} · ${stagedBackupInfo.manifest.pageCount} ${text('port.pagesExported', 'Pages')} · ${stagedBackupInfo.manifest.assetCount} ${text('port.assetsCopied', 'Assets')} · ✓ ${text('port.integrityOk', 'Integrity check passed')}`
+                                : formatBytes(stagedBackupFile.size)}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="mn-port-secondary"
+                          style={{ minHeight: 28, padding: '2px 10px', fontSize: 11.5 }}
+                          disabled={busy}
+                          onClick={() => {
+                            setStagedBackupFile(null)
+                            setStagedBackupInfo(null)
+                            setStagedBackupError(null)
+                          }}
+                        >
+                          {text('common.cancel', '取消')}
+                        </button>
+                        <button
+                          type="button"
+                          className="mn-port-primary"
+                          style={{ minHeight: 28, minWidth: 0, padding: '2px 10px', fontSize: 11.5, background: '#dc2626' }}
+                          disabled={busy || stagedBackupChecking || !stagedBackupInfo?.valid}
+                          onClick={() => { void handleConfirmRestoreUpload() }}
+                        >
+                          {text('port.confirmRestore', '确认恢复')}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {snapshotMsg && (
                   <div className="mn-port-hint" style={{ opacity: 0.9 }}>{snapshotMsg}</div>
                 )}
@@ -913,22 +1321,40 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
       {pickerOpen && (
         <FolderPickerDialog
           title={
-            tab === 'import'
-              ? text('port.pickerTitleImport', '选择 Markdown 文件、ZIP 或文件夹')
-              : text('port.pickerTitleTarget', '选择目标文件夹')
+            pendingFolderActionRef.current === 'import-folder'
+              ? text('port.dialogChooseImportFolder', '选择要导入的文件夹')
+              : pendingFolderActionRef.current === 'scan-backups'
+                ? text('port.dialogChooseBackupFolder', '选择历史备份文件夹')
+                : text('port.dialogChooseExportFolder', '选择导出文件夹')
           }
-          initialDir={currentDir || undefined}
+          initialDir={readSavedDir(tab) || undefined}
           allowCreate={tab !== 'import'}
           rejectRoot={tab !== 'import'}
-          selectionMode={tab === 'import' ? 'import' : 'folder'}
+          selectionMode="folder"
           t={t}
           onSelect={(selectedPath) => {
             pickerClosedAtRef.current = Date.now()
-            setCurrentDir(selectedPath)
+            const pendingAction = pendingFolderActionRef.current
+            pendingFolderActionRef.current = null
             setPickerOpen(false)
+            if (pendingAction === 'export-folder') {
+              writeSavedDir('export', selectedPath)
+              void executeFolderExport(selectedPath)
+              return
+            }
+            if (pendingAction === 'import-folder') {
+              writeSavedDir('import', selectedPath)
+              void executeFolderImport(selectedPath)
+              return
+            }
+            if (pendingAction === 'scan-backups') {
+              writeSavedDir('backup', selectedPath)
+              void loadSnapshots(selectedPath)
+            }
           }}
           onClose={() => {
             pickerClosedAtRef.current = Date.now()
+            pendingFolderActionRef.current = null
             setPickerOpen(false)
           }}
         />

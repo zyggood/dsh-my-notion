@@ -47,9 +47,9 @@ async function post(routePath, body = {}) {
 }
 
 describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
-  it('registers every required route path (53 total)', () => {
+  it('registers every required route path (58 total)', () => {
     const routes = Object.values(ROUTES)
-    assert.equal(routes.length, 53, `expected 53 routes, got ${routes.length}`)
+    assert.equal(routes.length, 58, `expected 58 routes, got ${routes.length}`)
     for (const route of routes) {
       assert.ok(byPath.has(route), `route not registered: ${route}`)
     }
@@ -435,5 +435,112 @@ describe('HTTP route contract (/api/dsh-my-notion/*)', () => {
     assert.equal(afRes.status, 200)
     assert.equal(afJson.ok, true)
     assert.equal(afJson.value.updated, 1)
+  })
+
+  it('supports binary export/backup downloads, backup ZIP inspect/restore, direct outputPath, and native-dialog validation', async () => {
+    const space = store.listSpaces()[0]
+    const page = store.createPage({
+      spaceId: space.id,
+      title: 'Archive Page',
+      contentJson: {
+        type: 'doc',
+        content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Before archive restore' }] }],
+      },
+    })
+
+    // 1. pages/markdown with outputPath
+    const mdOutPath = path.join(tmpDir, 'direct-md', 'archive-page.md')
+    const mdRes = await post(ROUTES.pagesMarkdown, { id: page.id, outputPath: mdOutPath })
+    assert.equal(mdRes.res.status, 200)
+    assert.equal(mdRes.json.ok, true)
+    assert.equal(mdRes.json.value.outputPath, path.resolve(mdOutPath))
+    assert.ok(readFileSync(mdOutPath, 'utf8').includes('Before archive restore'))
+
+    // 2. portability/export with outputPath
+    const zipOutPath = path.join(tmpDir, 'direct-zip', 'space-export.zip')
+    const expDirect = await post(ROUTES.portabilityExport, {
+      scope: 'space',
+      spaceId: space.id,
+      outputPath: zipOutPath,
+      format: 'zip',
+      includeAssets: false,
+    })
+    assert.equal(expDirect.res.status, 200)
+    assert.equal(expDirect.json.ok, true)
+    assert.equal(expDirect.json.value.outputPath, path.resolve(zipOutPath))
+    assert.equal(existsSync(zipOutPath), true)
+
+    // 3. portability/export-download binary ZIP response
+    const exportDlDef = byPath.get(ROUTES.portabilityExportDownload)
+    const expDlRes = await exportDlDef.fetch(new Request(`http://localhost${ROUTES.portabilityExportDownload}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ scope: 'space', spaceId: space.id, includeAssets: false }),
+    }))
+    assert.equal(expDlRes.status, 200)
+    assert.equal(expDlRes.headers.get('content-type'), 'application/zip')
+    assert.equal(expDlRes.headers.get('cache-control'), 'no-store')
+    assert.equal(expDlRes.headers.get('x-content-type-options'), 'nosniff')
+    assert.ok(expDlRes.headers.get('x-mn-filename')?.endsWith('.zip'))
+    assert.ok(Number(expDlRes.headers.get('x-mn-pages')) >= 1)
+    const expDlBytes = Buffer.from(await expDlRes.arrayBuffer())
+    assert.ok(expDlBytes.length > 0)
+
+    // 4. portability/backup with outputPath
+    const bkOutPath = path.join(tmpDir, 'direct-bk', 'snapshot.zip')
+    const bkDirect = await post(ROUTES.portabilityBackup, { outputPath: bkOutPath })
+    assert.equal(bkDirect.res.status, 200)
+    assert.equal(bkDirect.json.ok, true)
+    assert.equal(bkDirect.json.value.outputPath, path.resolve(bkOutPath))
+    assert.equal(existsSync(bkOutPath), true)
+
+    // 5. portability/backup-download binary ZIP response
+    const bkDlDef = byPath.get(ROUTES.portabilityBackupDownload)
+    const bkDlRes = await bkDlDef.fetch(new Request(`http://localhost${ROUTES.portabilityBackupDownload}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }))
+    assert.equal(bkDlRes.status, 200)
+    assert.equal(bkDlRes.headers.get('content-type'), 'application/zip')
+    assert.ok(bkDlRes.headers.get('x-mn-filename')?.endsWith('.zip'))
+    const bkZipBytes = Buffer.from(await bkDlRes.arrayBuffer())
+    assert.ok(bkZipBytes.length > 0)
+
+    // 6. portability/backup-upload-inspect (valid & corrupt)
+    const inspectDef = byPath.get(ROUTES.portabilityBackupUploadInspect)
+    const inspectOk = await (await inspectDef.fetch(new Request(
+      `http://localhost${ROUTES.portabilityBackupUploadInspect}?filename=good-backup.zip`,
+      { method: 'POST', body: bkZipBytes },
+    ))).json()
+    assert.equal(inspectOk.ok, true)
+    assert.equal(inspectOk.value.valid, true)
+    assert.equal(inspectOk.value.filename, 'good-backup.zip')
+
+    const inspectBad = await (await inspectDef.fetch(new Request(
+      `http://localhost${ROUTES.portabilityBackupUploadInspect}?filename=bad.zip`,
+      { method: 'POST', body: Buffer.from('not-a-zip') },
+    ))).json()
+    assert.equal(inspectBad.ok, false)
+
+    // 7. Mutate store, then restore from backup ZIP via portability/backup-upload-restore
+    store.savePage(page.id, { title: 'Mutated After Backup' })
+    assert.equal(store.getPageRaw(page.id).title, 'Mutated After Backup')
+
+    const restoreDef = byPath.get(ROUTES.portabilityBackupUploadRestore)
+    const restoreRes = await (await restoreDef.fetch(new Request(
+      `http://localhost${ROUTES.portabilityBackupUploadRestore}?filename=good-backup.zip`,
+      { method: 'POST', body: bkZipBytes },
+    ))).json()
+    assert.equal(restoreRes.ok, true)
+    assert.equal(restoreRes.value.restoredFrom, 'good-backup.zip')
+    assert.ok(restoreRes.value.safetyBackupDir && existsSync(restoreRes.value.safetyBackupDir))
+    assert.equal(store.getPageRaw(page.id).title, 'Archive Page')
+
+    // 8. fs/native-dialog rejects invalid mode without spawning any OS dialog
+    const badDlg = await post(ROUTES.fsNativeDialog, { mode: 'invalid' })
+    assert.equal(badDlg.res.status, 400)
+    assert.equal(badDlg.json.ok, false)
+    assert.equal(badDlg.json.error.code, 'bad-request')
   })
 })

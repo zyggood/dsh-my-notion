@@ -27,6 +27,7 @@ import StarterKit from '@tiptap/starter-kit'
 
 import { looksLikeMarkdown, markdownToDoc } from '../../shared/markdown-doc.js'
 import { notionApi } from '../api'
+import { sanitizeSuggestedFilename, saveFileWithNativeDialog } from '../lib/native-save'
 import {
   normalizeLinkUrl,
   resolveCoverStyle,
@@ -1134,20 +1135,36 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     setActionsMenuOpen(false)
     await flushSave()
     try {
-      const res = await notionApi.exportMarkdown(page.id)
-      const safeName = (res.title || title || 'untitled')
-        .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_')
-        .replace(/[. ]+$/, '')
-        .trim() || 'untitled'
-      const blob = new Blob([res.markdown], { type: 'text/markdown;charset=utf-8' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${safeName}.md`
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      URL.revokeObjectURL(url)
+      const suggestedName = sanitizeSuggestedFilename(title || page.title || 'untitled', 'md')
+      const res = await saveFileWithNativeDialog({
+        id: 'dsh-my-notion-markdown',
+        title: t('port.dialogSaveMarkdown'),
+        suggestedName,
+        extension: 'md',
+        mimeType: 'text/markdown',
+        filterName: 'Markdown',
+        saveToHostPath: async (outputPath) => {
+          const saved = await notionApi.exportMarkdownEnvelope(page.id, outputPath)
+          if (!saved.ok) return saved
+          return { ok: true, value: { outputPath: saved.value.outputPath } }
+        },
+        fetchBytes: async () => {
+          const exported = await notionApi.exportMarkdownEnvelope(page.id)
+          if (!exported.ok) return exported
+          return {
+            ok: true,
+            value: {
+              bytes: new TextEncoder().encode(exported.value.markdown),
+              meta: { outputPath: undefined },
+            },
+          }
+        },
+      })
+      if (!res.ok) {
+        onToast(t('common.error'))
+        return
+      }
+      if (res.cancelled) return
       onToast(t('page.exportedMarkdown'))
     } catch {
       onToast(t('common.error'))

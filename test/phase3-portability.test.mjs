@@ -17,7 +17,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { createBackup, inspectBackup, validateBackupIntegrity } from '../lib/backup.js'
-import { exportToFolder, sanitizeSegment, syncMirror } from '../lib/export-mirror.js'
+import { exportToFolder, exportToZipBuffer, sanitizeSegment, syncMirror, validateOutputFilePath } from '../lib/export-mirror.js'
 import { importMarkdownBuffer, importMarkdownFolder, markdownToDoc, parseFrontmatter } from '../lib/import-markdown.js'
 import { createNotionStore } from '../lib/store.js'
 import { createZipBuffer, readZipBuffer } from '../lib/zip.js'
@@ -1201,5 +1201,52 @@ describe('backup helpers', () => {
     } finally {
       reopened.close()
     }
+  })
+
+  it('exports ZIP buffers, writes direct outputPath, and validates unsafe output paths', () => {
+    const space = store.createSpace({ name: 'Direct Export Space', icon: '🗜' })
+    store.createPage({
+      spaceId: space.id,
+      title: 'Direct Note',
+      contentJson: textDoc('exported via buffer and outputPath'),
+    })
+
+    const built = exportToZipBuffer(store, {
+      scope: 'space',
+      spaceId: space.id,
+      includeAssets: false,
+    })
+    assert.equal(built.ok, true)
+    assert.equal(built.value.format, 'zip')
+    assert.equal(built.value.filename, 'Direct Export Space.zip')
+    const parsedBuilt = readZipBuffer(built.value.buffer)
+    assert.equal(parsedBuilt.ok, true)
+    assert.ok(parsedBuilt.value.entries.some(entry => entry.path === 'Direct Note.md'))
+
+    const directPath = path.join(tmpRoot, 'custom-dir', 'my-custom-name.zip')
+    const directRes = exportToFolder(store, {
+      scope: 'space',
+      spaceId: space.id,
+      outputPath: directPath,
+      format: 'zip',
+      includeAssets: false,
+    })
+    assert.equal(directRes.ok, true)
+    assert.equal(directRes.value.outputPath, path.resolve(directPath))
+    assert.equal(existsSync(directPath), true)
+    const parsedDisk = readZipBuffer(readFileSync(directPath))
+    assert.equal(parsedDisk.ok, true)
+    assert.ok(parsedDisk.value.entries.some(entry => entry.path === 'Direct Note.md'))
+
+    const dirAsFile = validateOutputFilePath(tmpRoot)
+    assert.equal(dirAsFile.ok, false)
+    assert.equal(dirAsFile.error.code, 'invalid-output-path')
+
+    const systemFile = process.platform === 'win32'
+      ? 'C:\\Windows\\System32\\bad.zip'
+      : '/etc/bad.zip'
+    const sysRes = validateOutputFilePath(systemFile, { rejectSystem: true })
+    assert.equal(sysRes.ok, false)
+    assert.equal(sysRes.error.code, 'unsafe-output-path')
   })
 })

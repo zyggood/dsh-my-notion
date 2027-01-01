@@ -26,4 +26,4 @@ By default, all data is stored under `~/.dsh/state/my-notion/`:
 - `workspace.sqlite` — spaces (with optional `bound_workspace_path`), nested pages (with `is_locked`), `page_revisions`, `templates`, databases, views, page properties, relations, page links, and FTS5 index.
 - `assets/` — SHA-256 deduplicated images (10 MiB limit) and general file/PDF attachments (25 MiB limit, allowlisted MIME types).
 
-All 53 HTTP routes are registered through DSH's native `connection.fetch.register` channel under `/api/dsh-my-notion/*`, inheriting owner-peer authentication.
+All 58 HTTP routes are registered through DSH's native `connection.fetch.register` channel under `/api/dsh-my-notion/*`, inheriting owner-peer authentication.

@@ -1693,6 +1693,7 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
           spaces={spaces}
           activeSpaceId={activeSpaceId}
           activePageId={selectedPageId}
+          activePageTitle={currentBundle?.page.title ?? pages.find(p => p.id === selectedPageId)?.title ?? null}
           t={t}
           onClose={() => setPortabilityOpen(false)}
           onExport={opts => notionApi.exportFolder(opts)}
