@@ -256,4 +256,31 @@ describe('lib/ai-autofill', () => {
     assert.equal(res.value.failed, 1)
     assert.equal(res.value.updated, 1)
   })
+
+  it('skips LLM invocation for locked rows and reports them as failed', async () => {
+    store.savePage(row1Id, { isLocked: true })
+    let calls = 0
+    const aiRuntime = {
+      resolveRoute: async () => ({ provider: 'mock', model: 'm1' }),
+      completeText: async () => {
+        calls++
+        return { text: 'Generated', usage: null, finishReason: 'stop', route: { provider: 'mock', model: 'm1' } }
+      },
+    }
+    const res = await runDatabaseAutofill({
+      store,
+      aiRuntime,
+      databaseId: dbId,
+      propertyId: 'ai_sum',
+      onlyEmpty: false,
+      overwrite: true,
+    })
+    assert.equal(res.ok, true)
+    assert.equal(calls, 1)
+    assert.equal(res.value.updated, 1)
+    assert.equal(res.value.failed, 1)
+    const lockedResult = res.value.results.find(r => r.pageId === row1Id)
+    assert.equal(lockedResult?.status, 'failed')
+    assert.match(lockedResult?.error || '', /locked/i)
+  })
 })
