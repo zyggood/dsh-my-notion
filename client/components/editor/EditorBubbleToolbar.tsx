@@ -1,7 +1,7 @@
 /**
  * Portaled selection bubble toolbar and its secondary Link / Color popover.
  */
-import type { RefObject } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor } from '@tiptap/core'
 import { HIGHLIGHT_COLORS, TEXT_COLORS, normalizeLinkUrl } from '../../constants'
@@ -55,6 +55,16 @@ export function EditorBubbleToolbar({
   onApplyTextColor,
   onApplyBgColor,
 }: EditorBubbleToolbarProps): JSX.Element | null {
+  const [, setTick] = useState(0)
+
+  useEffect(() => {
+    const onTx = () => setTick(n => (n + 1) & 0x3fffffff)
+    editor.on('transaction', onTx)
+    return () => {
+      editor.off('transaction', onTx)
+    }
+  }, [editor])
+
   if (typeof document === 'undefined') return null
 
   const popWidth = bubbleSubmenu === 'link' ? 320 : 260

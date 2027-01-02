@@ -2,7 +2,7 @@
  * Responsive Gallery card grid view with cover modes (page_cover, first_image, none),
  * visible property pills, Side Peek click, + New card, and Load more pagination.
  */
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 
 import { resolveCoverStyle } from '../constants'
 import type {
@@ -33,6 +33,102 @@ export interface DatabaseGalleryProps {
   onCreateRow: () => void
   t?: TFn
 }
+
+const EMPTY_RELATIONS: RelationTargetItem[] = []
+
+interface GalleryCardProps {
+  row: DatabaseRow
+  coverSource: CardCoverSource
+  cardProps: PropertyDefinition[]
+  relationTargets: Record<string, RelationTargetItem[]>
+  onOpenRow: (pageId: string, mode: 'peek' | 'full') => void
+  onUpdateCell: (row: DatabaseRow, property: PropertyDefinition, value: unknown) => void
+  onCreateOption: (propertyId: string, label: string, color: OptionColor) => Promise<PropertyOption | null>
+  t?: TFn
+}
+
+const GalleryCard = memo(function GalleryCard({
+  row,
+  coverSource,
+  cardProps,
+  relationTargets,
+  onOpenRow,
+  onUpdateCell,
+  onCreateOption,
+  t,
+}: GalleryCardProps): JSX.Element {
+  const untitled = t ? t('page.untitled') : 'Untitled'
+  let coverEl: JSX.Element | null = null
+  if (coverSource === 'first_image') {
+    if (row.firstImageUrl) {
+      coverEl = (
+        <div className="mn-db-gallery-cover">
+          <img src={row.firstImageUrl} alt={row.title || ''} loading="lazy" />
+        </div>
+      )
+    } else {
+      const fallbackBg = resolveCoverStyle(row.cover)
+      coverEl = (
+        <div className="mn-db-gallery-cover" style={fallbackBg ? { background: fallbackBg } : undefined}>
+          {!fallbackBg && <span>{row.icon || '📄'}</span>}
+        </div>
+      )
+    }
+  } else if (coverSource !== 'none') {
+    const coverStyle = resolveCoverStyle(row.cover)
+    coverEl = (
+      <div className="mn-db-gallery-cover" style={coverStyle ? { background: coverStyle } : undefined}>
+        {!coverStyle && (
+          row.firstImageUrl
+            ? <img src={row.firstImageUrl} alt={row.title || ''} loading="lazy" />
+            : <span>{row.icon || '📄'}</span>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="mn-db-gallery-card" onClick={() => onOpenRow(row.pageId, 'peek')}>
+      {coverEl}
+      <div className="mn-db-gallery-body">
+        <div className="mn-db-card-title">
+          {row.icon && <span style={{ flexShrink: 0 }}>{row.icon}</span>}
+          <span>{row.title || untitled}</span>
+        </div>
+
+        {cardProps.length > 0 && (
+          <div className="mn-db-card-props">
+            {cardProps.map((prop) => {
+              const val = row.properties[prop.id]
+              const isEmpty =
+                val === null ||
+                val === undefined ||
+                val === '' ||
+                (Array.isArray(val) && val.length === 0)
+              if (isEmpty && prop.type !== 'checkbox') return null
+              return (
+                <div key={prop.id} className="mn-db-card-prop-item">
+                  <PropertyCell
+                    property={prop}
+                    row={row}
+                    value={val}
+                    compact
+                    readOnly={prop.type !== 'checkbox'}
+                    relationTargets={prop.type === 'relation' ? (relationTargets[prop.id] ?? EMPTY_RELATIONS) : EMPTY_RELATIONS}
+                    onChange={(nextVal) => onUpdateCell(row, prop, nextVal)}
+                    onCreateOption={onCreateOption}
+                    onOpenRow={onOpenRow}
+                    t={t}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+})
 
 export function DatabaseGallery({
   schema,
@@ -68,94 +164,22 @@ export function DatabaseGallery({
     return sortedProps.filter(p => p.type !== 'title').slice(0, 4)
   }, [sortedProps, view?.config?.cardPropertyIds])
 
-  const renderCover = (row: DatabaseRow) => {
-    if (coverSource === 'none') return null
-
-    if (coverSource === 'first_image') {
-      if (row.firstImageUrl) {
-        return (
-          <div className="mn-db-gallery-cover">
-            <img src={row.firstImageUrl} alt={row.title || ''} loading="lazy" />
-          </div>
-        )
-      }
-      const fallbackBg = resolveCoverStyle(row.cover)
-      return (
-        <div
-          className="mn-db-gallery-cover"
-          style={fallbackBg ? { background: fallbackBg } : undefined}
-        >
-          {!fallbackBg && <span>{row.icon || '📄'}</span>}
-        </div>
-      )
-    }
-
-    // Default: page_cover
-    const coverStyle = resolveCoverStyle(row.cover)
-    return (
-      <div
-        className="mn-db-gallery-cover"
-        style={coverStyle ? { background: coverStyle } : undefined}
-      >
-        {!coverStyle && (
-          row.firstImageUrl
-            ? <img src={row.firstImageUrl} alt={row.title || ''} loading="lazy" />
-            : <span>{row.icon || '📄'}</span>
-        )}
-      </div>
-    )
-  }
-
   return (
     <>
       <div className="mn-db-gallery-scroll">
         <div className="mn-db-gallery-grid">
           {rows.map((row) => (
-            <div
+            <GalleryCard
               key={row.pageId}
-              className="mn-db-gallery-card"
-              onClick={() => onOpenRow(row.pageId, 'peek')}
-            >
-              {renderCover(row)}
-              <div className="mn-db-gallery-body">
-                <div className="mn-db-card-title">
-                  {row.icon && <span style={{ flexShrink: 0 }}>{row.icon}</span>}
-                  <span>{row.title || tx('page.untitled', 'Untitled')}</span>
-                </div>
-
-                {cardProps.length > 0 && (
-                  <div className="mn-db-card-props">
-                    {cardProps.map((prop) => {
-                      const val = row.properties[prop.id]
-                      const isEmpty =
-                        val === null ||
-                        val === undefined ||
-                        val === '' ||
-                        (Array.isArray(val) && val.length === 0)
-                      if (isEmpty && prop.type !== 'checkbox') return null
-                      return (
-                        <div key={prop.id} className="mn-db-card-prop-item">
-                          <PropertyCell
-                            property={prop}
-                            row={row}
-                            value={val}
-                            compact
-                            readOnly={prop.type !== 'checkbox'}
-                            relationTargets={
-                              prop.type === 'relation' ? relationTargets[prop.id] : undefined
-                            }
-                            onChange={(nextVal) => onUpdateCell(row, prop, nextVal)}
-                            onCreateOption={onCreateOption}
-                            onOpenRow={onOpenRow}
-                            t={t}
-                          />
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
+              row={row}
+              coverSource={coverSource}
+              cardProps={cardProps}
+              relationTargets={relationTargets}
+              onOpenRow={onOpenRow}
+              onUpdateCell={onUpdateCell}
+              onCreateOption={onCreateOption}
+              t={t}
+            />
           ))}
 
           <button type="button" className="mn-db-gallery-new" onClick={onCreateRow}>

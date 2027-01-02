@@ -132,6 +132,7 @@ export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element 
   const [truncated, setTruncated] = useState(false)
   const [showHidden, setShowHidden] = useState(false)
   const [filter, setFilter] = useState('')
+  ensureFolderPickerStyles()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -499,8 +500,30 @@ export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element 
           </div>
         </div>
       </div>
+</div>
+  )
+}
 
-      <style>{`
+
+const FP_STYLE_ATTR = "dsh-my-notion-folder-picker"
+let fpStyleTag: HTMLStyleElement | null = null
+
+function ensureFolderPickerStyles(): void {
+  if (typeof document === "undefined") return
+  if (fpStyleTag && fpStyleTag.isConnected) return
+  const existing = document.querySelector<HTMLStyleElement>(`style[data-plugin="${FP_STYLE_ATTR}"]`)
+  if (existing) {
+    fpStyleTag = existing
+    return
+  }
+  const tag = document.createElement("style")
+  tag.dataset.plugin = FP_STYLE_ATTR
+  tag.textContent = FOLDER_PICKER_STYLES
+  document.head.appendChild(tag)
+  fpStyleTag = tag
+}
+
+const FOLDER_PICKER_STYLES = `
         .mn-fp-backdrop {
           position: fixed;
           inset: 0;
@@ -781,7 +804,4 @@ export function FolderPickerDialog(props: FolderPickerDialogProps): JSX.Element 
           gap: 8px;
           flex-shrink: 0;
         }
-      `}</style>
-    </div>
-  )
-}
+      `

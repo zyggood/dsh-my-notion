@@ -12,7 +12,7 @@
  * - Chinese IME-safe 400ms debounced autosave with flush on switch/unmount/unload
  * - Collapsible Backlinks footer
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import type { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
@@ -154,7 +154,7 @@ interface NotionEditorProps {
   onToast: (message: string) => void
 }
 
-export function NotionEditor(props: NotionEditorProps): JSX.Element {
+export const NotionEditor = memo(function NotionEditor(props: NotionEditorProps): JSX.Element {
   const {
     t, bundle, allPages, sidebarCollapsed, hideTopbar = false, topbarLeading = null, topbarExtra = null,
     availableDatabases, dbRefreshKey = 0,
@@ -209,7 +209,6 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const [bubble, setBubble] = useState<BubbleState | null>(null)
   const [tableToolbar, setTableToolbar] = useState<BubbleState | null>(null)
   const [tableSubmenu, setTableSubmenu] = useState<'color' | 'more' | null>(null)
-  const [, setBubbleTick] = useState(0)
   const [bubbleSubmenu, setBubbleSubmenu] = useState<'link' | 'color' | null>(null)
   const [linkInput, setLinkInput] = useState('')
   const [linkError, setLinkError] = useState<string | null>(null)
@@ -240,6 +239,13 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const rawEditSeqRef = useRef(0)
   const inFlightSaveRef = useRef<Promise<void> | null>(null)
   const splitPreviewTimerRef = useRef<number | null>(null)
+  const wordStatsTimerRef = useRef<number | null>(null)
+  const hoverRafRef = useRef<number | null>(null)
+  const pendingHoverRef = useRef<{ clientY: number; target: EventTarget | null } | null>(null)
+  const handleDragCleanupRef = useRef<(() => void) | null>(null)
+  const contentDirtyRef = useRef(false)
+  const sourceDirtyRef = useRef(false)
+  const editorRef = useRef<Editor | null>(null)
   const savingRef = useRef(false)
   const isComposingRef = useRef(false)
   const saveTimerRef = useRef<number | null>(null)
@@ -290,10 +296,35 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   filteredSlashRef.current = filteredSlash
   filteredPagesRef.current = filteredPages
 
+  const pageByTitleInSpace = useMemo(() => {
+    const map = new Map<string, PageMeta>()
+    for (const p of allPages) {
+      if (p.isTrashed || p.spaceId !== page.spaceId) continue
+      const key = (p.title || '').trim().toLowerCase()
+      if (key && !map.has(key)) map.set(key, p)
+    }
+    return map
+  }, [allPages, page.spaceId])
+  const pageByTitleRef = useRef(pageByTitleInSpace)
+  pageByTitleRef.current = pageByTitleInSpace
+
   const flushSave = useCallback(async (overridePageId?: string, opts?: { force?: boolean }) => {
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
+    }
+    if (contentDirtyRef.current && editorRef.current && editorModeRef.current === 'rich') {
+      contentDirtyRef.current = false
+      pendingPatchRef.current.contentJson = editorRef.current.getJSON()
+    } else if (sourceDirtyRef.current && !isLocalRef.current) {
+      sourceDirtyRef.current = false
+      const parsed = markdownToDoc(rawMarkdownRef.current, {
+        resolvePageLink: (targetTitle: string) => {
+          const hit = pageByTitleRef.current.get(targetTitle.trim().toLowerCase())
+          return hit ? { pageId: hit.id, title: hit.title } : null
+        },
+      })
+      pendingPatchRef.current.contentJson = parsed
     }
     if (inFlightSaveRef.current) {
       await inFlightSaveRef.current
@@ -301,7 +332,21 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
 
     const runSaveLoop = async () => {
       const targetId = overridePageId || pageIdRef.current
-      while (Object.keys(pendingPatchRef.current).length > 0) {
+      while (Object.keys(pendingPatchRef.current).length > 0 || (contentDirtyRef.current && editorRef.current && editorModeRef.current === 'rich' && pageIdRef.current === targetId) || (sourceDirtyRef.current && !isLocalRef.current && pageIdRef.current === targetId)) {
+        if (contentDirtyRef.current && editorRef.current && editorModeRef.current === 'rich' && pageIdRef.current === targetId) {
+          contentDirtyRef.current = false
+          pendingPatchRef.current.contentJson = editorRef.current.getJSON()
+        } else if (sourceDirtyRef.current && !isLocalRef.current && pageIdRef.current === targetId) {
+          sourceDirtyRef.current = false
+          const parsed = markdownToDoc(rawMarkdownRef.current, {
+            resolvePageLink: (targetTitle: string) => {
+              const hit = pageByTitleRef.current.get(targetTitle.trim().toLowerCase())
+              return hit ? { pageId: hit.id, title: hit.title } : null
+            },
+          })
+          pendingPatchRef.current.contentJson = parsed
+        }
+        if (Object.keys(pendingPatchRef.current).length === 0) break
         const patch = { ...pendingPatchRef.current }
         pendingPatchRef.current = {}
         const seqAtStart = rawEditSeqRef.current
@@ -379,6 +424,10 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   }, [])
 
   const scheduleSave = useCallback((patch: Record<string, unknown>, immediate = false) => {
+    if ('contentJson' in patch) {
+      contentDirtyRef.current = false
+      sourceDirtyRef.current = false
+    }
     pendingPatchRef.current = { ...pendingPatchRef.current, ...patch }
     if (immediate) {
       void flushSave()
@@ -630,7 +679,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     },
     onUpdate: ({ editor: ed }) => {
       if (editorModeRef.current !== 'rich') return
-      scheduleSave({ contentJson: ed.getJSON() })
+      contentDirtyRef.current = true
+      scheduleSave({})
 
       const detected = detectTrigger(ed)
       if (detected) {
@@ -673,11 +723,12 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         }
       }
       if (selection.empty || selection instanceof NodeSelection || cellSel) {
-        setBubble(null)
-        setTableToolbar((selection.empty || cellSel) ? computeTableToolbar() : null)
+        setBubble(prev => (prev === null ? prev : null))
+        const nextTb = (selection.empty || cellSel) ? computeTableToolbar() : null
+        setTableToolbar(prev => (prev && nextTb && prev.left === nextTb.left && prev.top === nextTb.top ? prev : nextTb))
         return
       }
-      setTableToolbar(null)
+      setTableToolbar(prev => (prev === null ? prev : null))
       try {
         const fromCoords = ed.view.coordsAtPos(selection.from)
         const toCoords = ed.view.coordsAtPos(selection.to)
@@ -686,12 +737,13 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         const top = aboveTop < 64
           ? Math.min(window.innerHeight - 52, Math.max(fromCoords.bottom, toCoords.bottom) + 8)
           : aboveTop
-        setBubble({
+        const nextBubble = {
           left: Math.min(Math.max(12, midX - 180), Math.max(12, window.innerWidth - 380)),
           top,
-        })
+        }
+        setBubble(prev => (prev && prev.left === nextBubble.left && prev.top === nextBubble.top ? prev : nextBubble))
       } catch {
-        setBubble(null)
+        setBubble(prev => (prev === null ? prev : null))
       }
     },
     onTransaction: ({ editor: ed }) => {
@@ -699,48 +751,41 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       const cellSel = isCellSelection(selection)
       const inTable = ed.isActive('table')
       if (!inTable) {
-        setTableToolbar(null)
-      } else if (selection.empty || cellSel) {
-        try {
-          const domAt = ed.view.domAtPos(selection.from)
-          const el = domAt.node instanceof HTMLElement ? domAt.node : domAt.node.parentElement
-          const tableEl = el?.closest('.tableWrapper') || el?.closest('table')
-          if (tableEl) {
-            const rect = tableEl.getBoundingClientRect()
-            const aboveTop = rect.top - 40
-            const top = aboveTop < 52
-              ? Math.min(window.innerHeight - 44, rect.bottom + 8)
-              : aboveTop
-            setTableToolbar({
-              left: Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 360)),
-              top,
-            })
-          }
-        } catch {
-          // Keep existing toolbar state.
-        }
-        setBubbleTick(n => (n + 1) & 0x3fffffff)
-      } else {
-        setTableToolbar(null)
+        setTableToolbar(prev => (prev === null ? prev : null))
       }
       if (selection.empty || selection instanceof NodeSelection || cellSel) {
-        setBubble(null)
-        return
+        setBubble(prev => (prev === null ? prev : null))
       }
-      setBubbleTick(n => (n + 1) & 0x3fffffff)
     },
   })
+  editorRef.current = editor
 
-  // Flush pending edits when switching pages or unmounting or unloading window.
+  // Flush pending edits & clean up timers/listeners when unmounting or unloading window.
   useEffect(() => {
     const onBeforeUnload = () => {
-      if (Object.keys(pendingPatchRef.current).length > 0) {
+      if (Object.keys(pendingPatchRef.current).length > 0 || contentDirtyRef.current || sourceDirtyRef.current) {
         void flushSave(pageIdRef.current)
       }
     }
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload)
+      if (splitPreviewTimerRef.current !== null) {
+        window.clearTimeout(splitPreviewTimerRef.current)
+        splitPreviewTimerRef.current = null
+      }
+      if (wordStatsTimerRef.current !== null) {
+        window.clearTimeout(wordStatsTimerRef.current)
+        wordStatsTimerRef.current = null
+      }
+      if (hoverRafRef.current !== null) {
+        window.cancelAnimationFrame(hoverRafRef.current)
+        hoverRafRef.current = null
+      }
+      if (handleDragCleanupRef.current) {
+        handleDragCleanupRef.current()
+        handleDragCleanupRef.current = null
+      }
       void flushSave(pageIdRef.current)
     }
   }, [flushSave])
@@ -752,6 +797,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       pageIdRef.current = page.id
       lastKnownHashRef.current = page.localHash ?? null
       rawEditSeqRef.current += 1
+      contentDirtyRef.current = false
+      sourceDirtyRef.current = false
       pendingPatchRef.current = {}
       setTitle(page.title)
       setIcon(page.icon)
@@ -807,7 +854,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     const latin = (text.replace(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g, ' ').match(/[A-Za-z0-9_]+/g) || []).length
     const total = cjk + latin
     const minutes = Math.max(1, Math.ceil(cjk / 350 + latin / 200))
-    setWordStats({ words: total, minutes })
+    setWordStats(prev => (prev.words === total && prev.minutes === minutes ? prev : { words: total, minutes }))
   }, [])
 
   const localRelPathRef = useRef<string | null>(page.localRelPath ?? null)
@@ -842,10 +889,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   }, [])
 
   const resolvePageLinkLocal = useCallback((targetTitle: string) => {
-    const key = targetTitle.trim().toLowerCase()
-    const hit = allPagesRef.current.find(
-      p => !p.isTrashed && p.spaceId === spaceIdRef.current && (p.title || '').trim().toLowerCase() === key,
-    )
+    const hit = pageByTitleRef.current.get(targetTitle.trim().toLowerCase())
     return hit ? { pageId: hit.id, title: hit.title } : null
   }, [])
 
@@ -865,6 +909,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     try {
       const fresh = await notionApi.getPage(pageIdRef.current)
       pendingPatchRef.current = {}
+      contentDirtyRef.current = false
+      sourceDirtyRef.current = false
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current)
         saveTimerRef.current = null
@@ -978,9 +1024,9 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         const st = await notionApi.localStat(targetId)
         if (!st.exists || !st.hash || !lastKnownHashRef.current) return
         if (st.hash === lastKnownHashRef.current) return
-        if (Object.keys(pendingPatchRef.current).length === 0 && !savingRef.current) {
+        if (Object.keys(pendingPatchRef.current).length === 0 && !contentDirtyRef.current && !sourceDirtyRef.current && !savingRef.current) {
           const fresh = await notionApi.getPage(targetId)
-          if (pageIdRef.current !== targetId || Object.keys(pendingPatchRef.current).length > 0 || savingRef.current) return
+          if (pageIdRef.current !== targetId || Object.keys(pendingPatchRef.current).length > 0 || contentDirtyRef.current || sourceDirtyRef.current || savingRef.current) return
           lastKnownHashRef.current = fresh.page.localHash ?? st.hash
           rawEditSeqRef.current += 1
           rawMarkdownRef.current = fresh.page.rawMarkdown ?? ''
@@ -1020,8 +1066,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     if (isLocalRef.current) {
       scheduleSave({ rawMarkdown: nextVal })
     } else {
-      const parsed = markdownToDoc(nextVal, { resolvePageLink: resolvePageLinkLocal })
-      scheduleSave({ contentJson: parsed })
+      sourceDirtyRef.current = true
+      scheduleSave({})
     }
     if (editorModeRef.current === 'split' && editor) {
       if (splitPreviewTimerRef.current !== null) {
@@ -1062,14 +1108,24 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
     }
   }, [insertTextAtCursor])
 
-  // CJK-aware word & reading time stats.
+  // CJK-aware word & reading time stats (debounced on typing).
   useEffect(() => {
     if (!editor) return
-    const compute = () => recomputeWordStats(editor)
-    compute()
-    editor.on('update', compute)
+    recomputeWordStats(editor)
+    const schedule = () => {
+      if (wordStatsTimerRef.current !== null) window.clearTimeout(wordStatsTimerRef.current)
+      wordStatsTimerRef.current = window.setTimeout(() => {
+        wordStatsTimerRef.current = null
+        recomputeWordStats(editor)
+      }, 400)
+    }
+    editor.on('update', schedule)
     return () => {
-      editor.off('update', compute)
+      if (wordStatsTimerRef.current !== null) {
+        window.clearTimeout(wordStatsTimerRef.current)
+        wordStatsTimerRef.current = null
+      }
+      editor.off('update', schedule)
     }
   }, [editor, page.id, recomputeWordStats])
 
@@ -1173,9 +1229,11 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       return
     }
     if (!editor) return
+    let rafId: number | null = null
     const updatePos = () => {
+      rafId = null
       if (!editor.isActive('table')) {
-        setTableToolbar(null)
+        setTableToolbar(prev => (prev === null ? prev : null))
         return
       }
       try {
@@ -1188,19 +1246,25 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         const top = aboveTop < 52
           ? Math.min(window.innerHeight - 44, rect.bottom + 8)
           : aboveTop
-        setTableToolbar({
+        const nextTb = {
           left: Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 360)),
           top,
-        })
+        }
+        setTableToolbar(prev => (prev && prev.left === nextTb.left && prev.top === nextTb.top ? prev : nextTb))
       } catch {
         // Ignore transient DOM states.
       }
     }
-    window.addEventListener('scroll', updatePos, true)
-    window.addEventListener('resize', updatePos)
+    const scheduleUpdate = () => {
+      if (rafId !== null) return
+      rafId = window.requestAnimationFrame(updatePos)
+    }
+    window.addEventListener('scroll', scheduleUpdate, true)
+    window.addEventListener('resize', scheduleUpdate)
     return () => {
-      window.removeEventListener('scroll', updatePos, true)
-      window.removeEventListener('resize', updatePos)
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+      window.removeEventListener('scroll', scheduleUpdate, true)
+      window.removeEventListener('resize', scheduleUpdate)
     }
   }, [hasTableToolbar, editor])
 
@@ -1931,10 +1995,25 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
                   }
                   if (!editor || !editorWrapRef.current || draggingBlock) return
                   if ((e.target as HTMLElement | null)?.closest('.mn-block-handle')) return
-                  const hit = getTopLevelBlockAtY(editor, editorWrapRef.current, e.clientY)
-                  setHoveredBlock(hit)
+                  pendingHoverRef.current = { clientY: e.clientY, target: e.target }
+                  if (hoverRafRef.current !== null) return
+                  hoverRafRef.current = window.requestAnimationFrame(() => {
+                    hoverRafRef.current = null
+                    const pending = pendingHoverRef.current
+                    if (!pending || !editor || !editorWrapRef.current) return
+                    const hit = getTopLevelBlockAtY(editor, editorWrapRef.current, pending.clientY, pending.target)
+                    setHoveredBlock(prev => (
+                      prev && hit && prev.pos === hit.pos && prev.top === hit.top && prev.left === hit.left
+                        ? prev
+                        : (prev === null && hit === null ? prev : hit)
+                    ))
+                  })
                 }}
                 onMouseLeave={() => {
+                  if (hoverRafRef.current !== null) {
+                    window.cancelAnimationFrame(hoverRafRef.current)
+                    hoverRafRef.current = null
+                  }
                   if (blockMenuPos || draggingBlock) return
                   if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current)
                   leaveTimerRef.current = window.setTimeout(() => {
@@ -1980,7 +2059,10 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
                       const cleanup = () => {
                         window.removeEventListener('mousemove', onFirstMove)
                         window.removeEventListener('mouseup', onUp)
+                        if (handleDragCleanupRef.current === cleanup) handleDragCleanupRef.current = null
                       }
+                      if (handleDragCleanupRef.current) handleDragCleanupRef.current()
+                      handleDragCleanupRef.current = cleanup
                       window.addEventListener('mousemove', onFirstMove)
                       window.addEventListener('mouseup', onUp)
                     }}
@@ -2229,7 +2311,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         open={revisionsOpen}
         pageId={page.id}
         currentTitle={title}
-        currentPlainText={editor ? editor.getText({ blockSeparator: '\n' }) : ''}
+        currentPlainText={revisionsOpen && editor ? editor.getText({ blockSeparator: '\n' }) : ''}
         t={t}
         onClose={() => setRevisionsOpen(false)}
         onRestored={(restoredPage, nextBacklinks) => {
@@ -2254,4 +2336,4 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       )}
     </div>
   )
-}
+})

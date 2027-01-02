@@ -105,6 +105,34 @@ function parseLinkTarget(raw) {
   return { href: value.split(/\s+/)[0], title: null }
 }
 
+function shallowEqualObject(a, b) {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (let i = 0; i < keysA.length; i += 1) {
+    const k = keysA[i]
+    if (!Object.hasOwn(b, k) || a[k] !== b[k]) return false
+  }
+  return true
+}
+
+function marksEqual(a, b) {
+  const lenA = a ? a.length : 0
+  const lenB = b ? b.length : 0
+  if (lenA !== lenB) return false
+  if (lenA === 0) return true
+  for (let i = 0; i < lenA; i += 1) {
+    const ma = a[i]
+    const mb = b[i]
+    if (ma === mb) continue
+    if (!ma || !mb || ma.type !== mb.type) return false
+    if (!shallowEqualObject(ma.attrs, mb.attrs)) return false
+  }
+  return true
+}
+
 function mergeTextNodes(nodes) {
   const merged = []
   for (const node of nodes) {
@@ -113,7 +141,7 @@ function mergeTextNodes(nodes) {
     if (
       node.type === 'text'
       && previous?.type === 'text'
-      && JSON.stringify(previous.marks ?? []) === JSON.stringify(node.marks ?? [])
+      && marksEqual(previous.marks, node.marks)
     ) {
       previous.text += node.text
       continue
@@ -129,7 +157,7 @@ function applyMark(nodes, mark) {
     const marks = Array.isArray(node.marks) ? [...node.marks] : []
     const duplicate = marks.some(existing => (
       existing?.type === mark.type
-      && JSON.stringify(existing.attrs ?? {}) === JSON.stringify(mark.attrs ?? {})
+      && shallowEqualObject(existing.attrs, mark.attrs)
     ))
     if (!duplicate) marks.push(mark)
     return { ...node, marks }
@@ -277,19 +305,16 @@ function extractDefinitions(lines) {
   const bodyLines = []
 
   let inFence = false
-  let fenceChar = ''
-  let fenceLength = 0
+  let closingFenceRe = null
   let i = 0
 
   while (i < lines.length) {
     const line = lines[i]
     if (inFence) {
       bodyLines.push(line)
-      const closing = new RegExp(`^ {0,3}${fenceChar === '`' ? '`' : '~'}{${fenceLength},}[ \\t]*$`)
-      if (closing.test(line)) {
+      if (closingFenceRe && closingFenceRe.test(line)) {
         inFence = false
-        fenceChar = ''
-        fenceLength = 0
+        closingFenceRe = null
       }
       i += 1
       continue
@@ -298,8 +323,8 @@ function extractDefinitions(lines) {
     const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
     if (fence) {
       inFence = true
-      fenceChar = fence[1][0]
-      fenceLength = fence[1].length
+      const fenceChar = fence[1][0] === '`' ? '`' : '~'
+      closingFenceRe = new RegExp(`^ {0,3}${fenceChar}{${fence[1].length},}[ \\t]*$`)
       bodyLines.push(line)
       i += 1
       continue
@@ -407,6 +432,28 @@ function findClosingInlineMath(source, startIndex) {
   return -1
 }
 
+// Sticky module-level regexes avoid O(N^2) `source.slice(i)` allocations in parseInline.
+const RE_INLINE_BR = /<br\s*\/?>/iy
+const RE_INLINE_TAG = /<(u|mark|sup|sub|kbd)>([\s\S]*?)<\/\1>/iy
+const RE_INLINE_AUTOLINK = /<(https?:\/\/[^\s<>]+|mailto:[^\s<>]+)>/iy
+const RE_OBSIDIAN_IMG = /!\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]/y
+const RE_INLINE_IMG = /!\[([^\]]*)\]\(([^)]*)\)/y
+const RE_EMOJI_SHORTCODE = /:([a-z0-9_+-]{2,32}):/iy
+const RE_WIKI_LINK = /\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]/y
+const RE_FOOTNOTE_REF = /\[\^([^\]]+)\]/y
+const RE_LINKED_IMG = /\[!\[([^\]]*)\]\(([^)]*)\)\]\(([^)]*)\)/y
+const RE_INLINE_LINK = /\[([^\]]+)\]\(([^)]*)\)/y
+const RE_REF_LINK = /\[([^\]]+)\]\[([^\]]*)\]/y
+const RE_BARE_URL = /(https?:\/\/[^\s<>()]+)/iy
+const RE_HIGHLIGHT = /==([^\n=][\s\S]*?)==/y
+const RE_STRIKE = /~~([\s\S]+?)~~/y
+const RE_BOLD_ITALIC_STAR = /\*\*\*([\s\S]+?)\*\*\*/y
+const RE_BOLD_ITALIC_UNDER = /___([\s\S]+?)___(?![A-Za-z0-9])/y
+const RE_BOLD_STAR = /\*\*([\s\S]+?)\*\*/y
+const RE_BOLD_UNDER = /__([\s\S]+?)__(?![A-Za-z0-9])/y
+const RE_ITALIC_STAR = /\*([^*\n]+?)\*/y
+const RE_ITALIC_UNDER = /_([^_\n]+?)_(?![A-Za-z0-9_])/y
+
 function parseInline(text, ctx) {
   const source = typeof text === 'string' ? text : ''
   const nodes = []
@@ -475,8 +522,8 @@ function parseInline(text, ctx) {
 
     // 3. Inline HTML tags: <br>, <u>, <mark>, <sup>, <sub>, and autolinks <url>
     if (ch === '<') {
-      const rest = source.slice(i)
-      const br = /^<br\s*\/?>/i.exec(rest)
+      RE_INLINE_BR.lastIndex = i
+      const br = RE_INLINE_BR.exec(source)
       if (br) {
         flushBuffer()
         nodes.push({ type: 'hardBreak' })
@@ -484,7 +531,8 @@ function parseInline(text, ctx) {
         continue
       }
 
-      const tag = /^<(u|mark|sup|sub|kbd)>([\s\S]*?)<\/\1>/i.exec(rest)
+      RE_INLINE_TAG.lastIndex = i
+      const tag = RE_INLINE_TAG.exec(source)
       if (tag) {
         flushBuffer()
         const tagName = tag[1].toLowerCase()
@@ -502,7 +550,8 @@ function parseInline(text, ctx) {
         continue
       }
 
-      const autoLink = /^<(https?:\/\/[^\s<>]+|mailto:[^\s<>]+)>/i.exec(rest)
+      RE_INLINE_AUTOLINK.lastIndex = i
+      const autoLink = RE_INLINE_AUTOLINK.exec(source)
       if (autoLink) {
         flushBuffer()
         const rawHref = autoLink[1]
@@ -516,7 +565,8 @@ function parseInline(text, ctx) {
     // 4. Image ![alt](src) or Obsidian image embed ![[path.png|alt]]
     if (ch === '!' && source[i + 1] === '[') {
       if (source[i + 2] === '[') {
-        const obsImg = /^!\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]/.exec(source.slice(i))
+        RE_OBSIDIAN_IMG.lastIndex = i
+        const obsImg = RE_OBSIDIAN_IMG.exec(source)
         if (obsImg) {
           const targetPath = obsImg[1].trim()
           if (OBSIDIAN_IMAGE_EXT_RE.test(targetPath)) {
@@ -531,7 +581,8 @@ function parseInline(text, ctx) {
           continue
         }
       }
-      const img = /^!\[([^\]]*)\]\(([^)]*)\)/.exec(source.slice(i))
+      RE_INLINE_IMG.lastIndex = i
+      const img = RE_INLINE_IMG.exec(source)
       if (img) {
         flushBuffer()
         const target = parseLinkTarget(img[2])
@@ -543,7 +594,8 @@ function parseInline(text, ctx) {
 
     // 4.5. Emoji shortcodes :rocket:
     if (ch === ':') {
-      const sc = /^:([a-z0-9_+-]{2,32}):/i.exec(source.slice(i))
+      RE_EMOJI_SHORTCODE.lastIndex = i
+      const sc = RE_EMOJI_SHORTCODE.exec(source)
       if (sc) {
         const emoji = EMOJI_SHORTCODES[sc[1].toLowerCase()]
         if (emoji) {
@@ -557,7 +609,8 @@ function parseInline(text, ctx) {
 
     // 5. Wiki-link [[Page]] / [[Page|Alias]]
     if (ch === '[' && source[i + 1] === '[') {
-      const wiki = /^\[\[([^\]\n|]+)(?:\|([^\]\n]+))?\]\]/.exec(source.slice(i))
+      RE_WIKI_LINK.lastIndex = i
+      const wiki = RE_WIKI_LINK.exec(source)
       if (wiki) {
         const targetTitle = wiki[1].trim()
         const alias = wiki[2]?.trim() || ''
@@ -581,7 +634,8 @@ function parseInline(text, ctx) {
 
     // 6. Footnote reference [^id]
     if (ch === '[' && source[i + 1] === '^') {
-      const fnRef = /^\[\^([^\]]+)\]/.exec(source.slice(i))
+      RE_FOOTNOTE_REF.lastIndex = i
+      const fnRef = RE_FOOTNOTE_REF.exec(source)
       if (fnRef && ctx) {
         const num = registerFootnoteUsage(ctx, fnRef[1])
         if (num !== null) {
@@ -595,8 +649,8 @@ function parseInline(text, ctx) {
 
     // 7. Linked image [![alt](src)](href), inline link [text](url), or reference link [text][ref]
     if (ch === '[') {
-      const rest = source.slice(i)
-      const linkedImg = /^\[!\[([^\]]*)\]\(([^)]*)\)\]\(([^)]*)\)/.exec(rest)
+      RE_LINKED_IMG.lastIndex = i
+      const linkedImg = RE_LINKED_IMG.exec(source)
       if (linkedImg) {
         flushBuffer()
         const imgTarget = parseLinkTarget(linkedImg[2])
@@ -606,7 +660,8 @@ function parseInline(text, ctx) {
         continue
       }
 
-      const inlineLink = /^\[([^\]]+)\]\(([^)]*)\)/.exec(rest)
+      RE_INLINE_LINK.lastIndex = i
+      const inlineLink = RE_INLINE_LINK.exec(source)
       if (inlineLink) {
         flushBuffer()
         const target = parseLinkTarget(inlineLink[2])
@@ -620,7 +675,8 @@ function parseInline(text, ctx) {
         continue
       }
 
-      const refLink = /^\[([^\]]+)\]\[([^\]]*)\]/.exec(rest)
+      RE_REF_LINK.lastIndex = i
+      const refLink = RE_REF_LINK.exec(source)
       if (refLink && ctx?.refLinks?.size) {
         const refKey = (refLink[2] || refLink[1]).trim().toLowerCase()
         const resolved = ctx.refLinks.get(refKey)
@@ -635,7 +691,8 @@ function parseInline(text, ctx) {
 
     // 8. Bare URL autolink
     if ((ch === 'h' || ch === 'H') && (i === 0 || /[\s(]/.test(source[i - 1]))) {
-      const bare = /^(https?:\/\/[^\s<>()]+)/i.exec(source.slice(i))
+      RE_BARE_URL.lastIndex = i
+      const bare = RE_BARE_URL.exec(source)
       if (bare) {
         let url = bare[1]
         let trailing = ''
@@ -655,7 +712,8 @@ function parseInline(text, ctx) {
 
     // 9. Highlight ==...==
     if (ch === '=' && source[i + 1] === '=') {
-      const hl = /^==([^\n=][\s\S]*?)==/.exec(source.slice(i))
+      RE_HIGHLIGHT.lastIndex = i
+      const hl = RE_HIGHLIGHT.exec(source)
       if (hl) {
         flushBuffer()
         nodes.push(...applyMark(parseInline(hl[1], ctx), { type: 'highlight' }))
@@ -666,7 +724,8 @@ function parseInline(text, ctx) {
 
     // 10. Strikethrough ~~...~~
     if (ch === '~' && source[i + 1] === '~') {
-      const st = /^~~([\s\S]+?)~~/.exec(source.slice(i))
+      RE_STRIKE.lastIndex = i
+      const st = RE_STRIKE.exec(source)
       if (st) {
         flushBuffer()
         nodes.push(...applyMark(parseInline(st[1], ctx), { type: 'strike' }))
@@ -676,8 +735,9 @@ function parseInline(text, ctx) {
     }
 
     // 11. Bold+Italic ***...*** / ___...___
-    if ((ch === '*' && source.slice(i, i + 3) === '***')) {
-      const bi = /^\*\*\*([\s\S]+?)\*\*\*/.exec(source.slice(i))
+    if (ch === '*' && source[i + 1] === '*' && source[i + 2] === '*') {
+      RE_BOLD_ITALIC_STAR.lastIndex = i
+      const bi = RE_BOLD_ITALIC_STAR.exec(source)
       if (bi) {
         flushBuffer()
         nodes.push(...applyMark(applyMark(parseInline(bi[1], ctx), { type: 'italic' }), { type: 'bold' }))
@@ -685,10 +745,11 @@ function parseInline(text, ctx) {
         continue
       }
     }
-    if ((ch === '_' && source.slice(i, i + 3) === '___')) {
+    if (ch === '_' && source[i + 1] === '_' && source[i + 2] === '_') {
       const prevChar = i > 0 ? source[i - 1] : ''
       if (!/[A-Za-z0-9]/.test(prevChar)) {
-        const bi = /^___([\s\S]+?)___(?![A-Za-z0-9])/.exec(source.slice(i))
+        RE_BOLD_ITALIC_UNDER.lastIndex = i
+        const bi = RE_BOLD_ITALIC_UNDER.exec(source)
         if (bi) {
           flushBuffer()
           nodes.push(...applyMark(applyMark(parseInline(bi[1], ctx), { type: 'italic' }), { type: 'bold' }))
@@ -700,7 +761,8 @@ function parseInline(text, ctx) {
 
     // 12. Bold **...** / __...__
     if (ch === '*' && source[i + 1] === '*') {
-      const bold = /^\*\*([\s\S]+?)\*\*/.exec(source.slice(i))
+      RE_BOLD_STAR.lastIndex = i
+      const bold = RE_BOLD_STAR.exec(source)
       if (bold) {
         flushBuffer()
         nodes.push(...applyMark(parseInline(bold[1], ctx), { type: 'bold' }))
@@ -711,7 +773,8 @@ function parseInline(text, ctx) {
     if (ch === '_' && source[i + 1] === '_') {
       const prevChar = i > 0 ? source[i - 1] : ''
       if (!/[A-Za-z0-9]/.test(prevChar)) {
-        const bold = /^__([\s\S]+?)__(?![A-Za-z0-9])/.exec(source.slice(i))
+        RE_BOLD_UNDER.lastIndex = i
+        const bold = RE_BOLD_UNDER.exec(source)
         if (bold) {
           flushBuffer()
           nodes.push(...applyMark(parseInline(bold[1], ctx), { type: 'bold' }))
@@ -723,7 +786,8 @@ function parseInline(text, ctx) {
 
     // 13. Italic *...* / word-safe _..._
     if (ch === '*') {
-      const em = /^\*([^*\n]+?)\*/.exec(source.slice(i))
+      RE_ITALIC_STAR.lastIndex = i
+      const em = RE_ITALIC_STAR.exec(source)
       if (em) {
         flushBuffer()
         nodes.push(...applyMark(parseInline(em[1], ctx), { type: 'italic' }))
@@ -734,7 +798,8 @@ function parseInline(text, ctx) {
     if (ch === '_') {
       const prevChar = i > 0 ? source[i - 1] : ''
       if (!/[A-Za-z0-9_]/.test(prevChar)) {
-        const em = /^_([^_\n]+?)_(?![A-Za-z0-9_])/.exec(source.slice(i))
+        RE_ITALIC_UNDER.lastIndex = i
+        const em = RE_ITALIC_UNDER.exec(source)
         if (em) {
           flushBuffer()
           nodes.push(...applyMark(parseInline(em[1], ctx), { type: 'italic' }))
@@ -1179,25 +1244,22 @@ export function hasMarkdownTable(markdown) {
   if (!source.includes('|')) return false
   const lines = source.replace(/\r\n?/g, '\n').split('\n')
   let inFence = false
-  let fenceChar = ''
-  let fenceLength = 0
+  let closingFenceRe = null
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]
     if (inFence) {
-      const closing = new RegExp(`^ {0,3}${fenceChar === '`' ? '`' : '~'}{${fenceLength},}[ \\t]*$`)
-      if (closing.test(line)) {
+      if (closingFenceRe && closingFenceRe.test(line)) {
         inFence = false
-        fenceChar = ''
-        fenceLength = 0
+        closingFenceRe = null
       }
       continue
     }
     const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
     if (fence) {
       inFence = true
-      fenceChar = fence[1][0]
-      fenceLength = fence[1].length
+      const fenceChar = fence[1][0] === '`' ? '`' : '~'
+      closingFenceRe = new RegExp(`^ {0,3}${fenceChar}{${fence[1].length},}[ \\t]*$`)
       continue
     }
     if (isTableStart(lines, i)) return true
@@ -1289,14 +1351,13 @@ function parseBlocks(lines, ctx) {
     // 1. Fenced code block
     const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
     if (fence) {
-      const fenceChar = fence[1][0]
-      const fenceLength = fence[1].length
+      const fenceChar = fence[1][0] === '`' ? '`' : '~'
+      const closing = new RegExp(`^ {0,3}${fenceChar}{${fence[1].length},}[ \\t]*$`)
       const info = fence[2].trim()
       const language = info ? info.split(/\s+/)[0] : null
       const code = []
       i += 1
       while (i < lines.length) {
-        const closing = new RegExp(`^ {0,3}${fenceChar === '`' ? '`' : '~'}{${fenceLength},}[ \\t]*$`)
         if (closing.test(lines[i])) {
           i += 1
           break

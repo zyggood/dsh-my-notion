@@ -13,10 +13,14 @@ ${DB_CORE_STYLES}
 ${DB_VIEWS_STYLES}
 `
 
+let dbStyleTag: HTMLStyleElement | null = null
+
 export function ensureDatabaseStyles(): void {
   if (typeof document === 'undefined') return
+  if (dbStyleTag && dbStyleTag.isConnected) return
   const existing = document.querySelector<HTMLStyleElement>(`style[data-plugin="${DB_STYLE_ATTR}"]`)
   if (existing) {
+    dbStyleTag = existing
     if (existing.textContent !== DATABASE_STYLES) existing.textContent = DATABASE_STYLES
     return
   }
@@ -24,4 +28,5 @@ export function ensureDatabaseStyles(): void {
   tag.dataset.plugin = DB_STYLE_ATTR
   tag.textContent = DATABASE_STYLES
   document.head.appendChild(tag)
+  dbStyleTag = tag
 }

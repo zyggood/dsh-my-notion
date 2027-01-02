@@ -64,18 +64,20 @@ function nodeRadius(degree: number): number {
   return Math.min(13, 4.5 + Math.sqrt(degree) * 2.1)
 }
 
-function computeForceLayout(nodes: GraphNode[], edges: GraphData['edges']): Map<string, Vec2> {
-  const result = new Map<string, Vec2>()
-  const count = nodes.length
-  if (count === 0) return result
+interface SimNode {
+  x: number
+  y: number
+  vx: number
+  vy: number
+}
 
+function initForcePositions(nodes: GraphNode[]): SimNode[] {
+  const count = nodes.length
   const cx = WIDTH / 2
   const cy = HEIGHT / 2
   const radius = Math.min(WIDTH, HEIGHT) * 0.34
-
-  // Place nodes initially on a golden-angle spiral so layout never collapses on a line.
   const golden = Math.PI * (3 - Math.sqrt(5))
-  const pos = nodes.map((_n, i) => {
+  return nodes.map((_n, i) => {
     const r = radius * Math.sqrt((i + 1) / Math.max(1, count))
     const angle = i * golden
     return {
@@ -85,13 +87,63 @@ function computeForceLayout(nodes: GraphNode[], edges: GraphData['edges']): Map<
       vy: 0,
     }
   })
+}
 
-  const idxMap = new Map(nodes.map((n, i) => [n.id, i]))
-  const iters = Math.min(180, Math.max(80, count * 2))
+function stepForceLayout(
+  nodes: GraphNode[],
+  pos: SimNode[],
+  edgesIdx: Array<[number, number]>,
+  cool: number,
+  useGrid: boolean,
+): void {
+  const count = pos.length
+  const cx = WIDTH / 2
+  const cy = HEIGHT / 2
 
-  for (let step = 0; step < iters; step += 1) {
-    const cool = 1 - step / (iters + 10)
-    // Pairwise repulsion.
+  if (useGrid) {
+    // Spatial-hash repulsion with cutoff radius avoids O(N^2) stalls on dense graphs.
+    const CELL = 120
+    const MAX_DIST_SQ = CELL * CELL
+    const grid = new Map<number, number[]>()
+    for (let i = 0; i < count; i += 1) {
+      const gx = (pos[i].x / CELL) | 0
+      const gy = (pos[i].y / CELL) | 0
+      const key = (gx + 64) * 256 + (gy + 64)
+      let bucket = grid.get(key)
+      if (!bucket) {
+        bucket = []
+        grid.set(key, bucket)
+      }
+      bucket.push(i)
+    }
+    for (let i = 0; i < count; i += 1) {
+      const gx = (pos[i].x / CELL) | 0
+      const gy = (pos[i].y / CELL) | 0
+      for (let ox = -1; ox <= 1; ox += 1) {
+        for (let oy = -1; oy <= 1; oy += 1) {
+          const bucket = grid.get((gx + ox + 64) * 256 + (gy + oy + 64))
+          if (!bucket) continue
+          for (let b = 0; b < bucket.length; b += 1) {
+            const j = bucket[b]
+            if (j <= i) continue
+            const dx = pos[j].x - pos[i].x
+            const dy = pos[j].y - pos[i].y
+            const rawDistSq = dx * dx + dy * dy
+            if (rawDistSq > MAX_DIST_SQ) continue
+            const distSq = rawDistSq + 25
+            const dist = Math.sqrt(distSq)
+            const force = (4600 / distSq) * cool
+            const fx = (dx / dist) * force
+            const fy = (dy / dist) * force
+            pos[i].vx -= fx
+            pos[i].vy -= fy
+            pos[j].vx += fx
+            pos[j].vy += fy
+          }
+        }
+      }
+    }
+  } else {
     for (let i = 0; i < count; i += 1) {
       for (let j = i + 1; j < count; j += 1) {
         const dx = pos[j].x - pos[i].x
@@ -107,34 +159,35 @@ function computeForceLayout(nodes: GraphNode[], edges: GraphData['edges']): Map<
         pos[j].vy += fy
       }
     }
-    // Spring attraction along edges.
-    for (const e of edges) {
-      const a = idxMap.get(e.source)
-      const b = idxMap.get(e.target)
-      if (a === undefined || b === undefined) continue
-      const dx = pos[b].x - pos[a].x
-      const dy = pos[b].y - pos[a].y
-      const dist = Math.sqrt(dx * dx + dy * dy) || 1
-      const targetLen = 110
-      const f = (dist - targetLen) * 0.05 * cool
-      const fx = (dx / dist) * f
-      const fy = (dy / dist) * f
-      pos[a].vx += fx
-      pos[a].vy += fy
-      pos[b].vx -= fx
-      pos[b].vy -= fy
-    }
-    // Gentle center gravity + damping.
-    for (let i = 0; i < count; i += 1) {
-      const degPull = 0.012 + Math.min(0.02, nodes[i].degree * 0.002)
-      pos[i].vx = (pos[i].vx + (cx - pos[i].x) * degPull) * 0.72
-      pos[i].vy = (pos[i].vy + (cy - pos[i].y) * degPull) * 0.72
-      pos[i].x = Math.max(48, Math.min(WIDTH - 48, pos[i].x + pos[i].vx))
-      pos[i].y = Math.max(48, Math.min(HEIGHT - 48, pos[i].y + pos[i].vy))
-    }
+  }
+
+  for (let e = 0; e < edgesIdx.length; e += 1) {
+    const a = edgesIdx[e][0]
+    const b = edgesIdx[e][1]
+    const dx = pos[b].x - pos[a].x
+    const dy = pos[b].y - pos[a].y
+    const dist = Math.sqrt(dx * dx + dy * dy) || 1
+    const f = (dist - 110) * 0.05 * cool
+    const fx = (dx / dist) * f
+    const fy = (dy / dist) * f
+    pos[a].vx += fx
+    pos[a].vy += fy
+    pos[b].vx -= fx
+    pos[b].vy -= fy
   }
 
   for (let i = 0; i < count; i += 1) {
+    const degPull = 0.012 + Math.min(0.02, nodes[i].degree * 0.002)
+    pos[i].vx = (pos[i].vx + (cx - pos[i].x) * degPull) * 0.72
+    pos[i].vy = (pos[i].vy + (cy - pos[i].y) * degPull) * 0.72
+    pos[i].x = Math.max(48, Math.min(WIDTH - 48, pos[i].x + pos[i].vx))
+    pos[i].y = Math.max(48, Math.min(HEIGHT - 48, pos[i].y + pos[i].vy))
+  }
+}
+
+function snapshotPositions(nodes: GraphNode[], pos: SimNode[]): Map<string, Vec2> {
+  const result = new Map<string, Vec2>()
+  for (let i = 0; i < nodes.length; i += 1) {
     result.set(nodes[i].id, { x: pos[i].x, y: pos[i].y })
   }
   return result
@@ -215,11 +268,20 @@ export function GraphView({
   const [draggingId, setDraggingId] = useState<string | null>(null)
 
   const svgRef = useRef<SVGSVGElement | null>(null)
+  const moveRafRef = useRef<number | null>(null)
+  const pendingMoveRef = useRef<{ clientX: number; clientY: number } | null>(null)
   const dragRef = useRef<
-    | { kind: 'pan'; startX: number; startY: number; origTx: number; origTy: number; moved: boolean }
-    | { kind: 'node'; id: string; startX: number; startY: number; origX: number; origY: number; moved: boolean }
+    | { kind: 'pan'; startX: number; startY: number; origTx: number; origTy: number; k: number; moved: boolean }
+    | { kind: 'node'; id: string; startX: number; startY: number; origX: number; origY: number; k: number; moved: boolean }
     | null
   >(null)
+
+  useEffect(() => () => {
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current)
+      moveRafRef.current = null
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -254,21 +316,82 @@ export function GraphView({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
 
-  // Layout only depends on structural filters; search merely highlights.
-  const filtered = useMemo(() => {
+  // Structural filtering + O(1) lookup maps (layout runs asynchronously via RAF below).
+  const filteredBase = useMemo(() => {
     const nodes = data.nodes.filter(n => {
       if (hideOrphans && n.degree === 0) return false
       if (hiddenKinds.has(normalizeKind(n.kind))) return false
       return true
     })
-    const ids = new Set(nodes.map(n => n.id))
-    const edges = data.edges.filter(e => ids.has(e.source) && ids.has(e.target))
-    const basePos = computeForceLayout(nodes, edges)
+    const nodeById = new Map<string, GraphNode>()
+    const idxMap = new Map<string, number>()
+    for (let i = 0; i < nodes.length; i += 1) {
+      nodeById.set(nodes[i].id, nodes[i])
+      idxMap.set(nodes[i].id, i)
+    }
+    const edges = data.edges.filter(e => nodeById.has(e.source) && nodeById.has(e.target))
+    const adjacency = new Map<string, Set<string>>()
+    const edgesIdx: Array<[number, number]> = []
+    for (const e of edges) {
+      const a = idxMap.get(e.source)
+      const b = idxMap.get(e.target)
+      if (a !== undefined && b !== undefined) edgesIdx.push([a, b])
+      let sa = adjacency.get(e.source)
+      if (!sa) { sa = new Set(); adjacency.set(e.source, sa) }
+      sa.add(e.target)
+      let sb = adjacency.get(e.target)
+      if (!sb) { sb = new Set(); adjacency.set(e.target, sb) }
+      sb.add(e.source)
+    }
     // Hubs: top ~25% by degree get permanent labels on dense graphs.
     const degrees = nodes.map(n => n.degree).filter(d => d > 0).sort((a, b) => b - a)
     const hubThreshold = degrees.length ? Math.max(2, degrees[Math.floor(degrees.length * 0.25)] ?? 2) : Infinity
-    return { nodes, edges, basePos, hubThreshold }
+    return { nodes, edges, edgesIdx, nodeById, adjacency, hubThreshold }
   }, [data, hideOrphans, hiddenKinds])
+
+  const [basePos, setBasePos] = useState<Map<string, Vec2>>(() => new Map())
+
+  useEffect(() => {
+    const { nodes, edgesIdx } = filteredBase
+    const count = nodes.length
+    if (count === 0) {
+      setBasePos(new Map())
+      return
+    }
+    const pos = initForcePositions(nodes)
+    const iters = count > 300 ? Math.min(120, Math.max(60, Math.round(count * 0.25))) : Math.min(180, Math.max(80, count * 2))
+    const useGrid = count > 300
+    let step = 0
+    let rafId: number | null = null
+    let cancelled = false
+
+    // Immediately show the spiral initial placement so UI is responsive.
+    setBasePos(snapshotPositions(nodes, pos))
+
+    const runChunk = () => {
+      if (cancelled) return
+      const start = performance.now()
+      while (step < iters && performance.now() - start < 12) {
+        const cool = 1 - step / (iters + 10)
+        stepForceLayout(nodes, pos, edgesIdx, cool, useGrid)
+        step += 1
+      }
+      setBasePos(snapshotPositions(nodes, pos))
+      if (step < iters) {
+        rafId = window.requestAnimationFrame(runChunk)
+      }
+    }
+    rafId = window.requestAnimationFrame(runChunk)
+    return () => {
+      cancelled = true
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+    }
+  }, [filteredBase])
+
+  const filtered = useMemo(
+    () => ({ ...filteredBase, basePos }),
+    [filteredBase, basePos],
+  )
 
   const kindCounts = useMemo(() => {
     const counts: Record<NodeKind, number> = { page: 0, database: 0, row: 0 }
@@ -294,16 +417,16 @@ export function GraphView({
     const set = new Set<string>()
     if (!hoveredId) return set
     set.add(hoveredId)
-    for (const e of filtered.edges) {
-      if (e.source === hoveredId) set.add(e.target)
-      if (e.target === hoveredId) set.add(e.source)
+    const adj = filteredBase.adjacency.get(hoveredId)
+    if (adj) {
+      for (const target of adj) set.add(target)
     }
     return set
-  }, [hoveredId, filtered.edges])
+  }, [hoveredId, filteredBase.adjacency])
 
   const hoveredNode = useMemo(
-    () => (hoveredId ? filtered.nodes.find(n => n.id === hoveredId) ?? null : null),
-    [hoveredId, filtered.nodes],
+    () => (hoveredId ? filteredBase.nodeById.get(hoveredId) ?? null : null),
+    [hoveredId, filteredBase.nodeById],
   )
 
   /** Convert a client (screen) point to viewBox coordinates. */
@@ -366,6 +489,7 @@ export function GraphView({
       startY: e.clientY,
       origTx: view.tx,
       origTy: view.ty,
+      k: pxToSvg(),
       moved: false,
     }
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -382,31 +506,44 @@ export function GraphView({
       startY: e.clientY,
       origX: p.x,
       origY: p.y,
+      k: pxToSvg(),
       moved: false,
     }
     svgRef.current?.setPointerCapture(e.pointerId)
   }
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const drag = dragRef.current
-    if (!drag) return
-    const dxPx = e.clientX - drag.startX
-    const dyPx = e.clientY - drag.startY
-    if (!drag.moved && Math.hypot(dxPx, dyPx) > 3) {
-      drag.moved = true
-      if (drag.kind === 'node') setDraggingId(drag.id)
-    }
-    const k = pxToSvg()
-    if (drag.kind === 'pan') {
-      setView(v => ({ ...v, tx: drag.origTx + dxPx * k, ty: drag.origTy + dyPx * k }))
-    } else {
-      const nextX = drag.origX + (dxPx * k) / view.scale
-      const nextY = drag.origY + (dyPx * k) / view.scale
-      setDragOverrides(prev => ({ ...prev, [drag.id]: { x: nextX, y: nextY } }))
-    }
+    if (!dragRef.current) return
+    pendingMoveRef.current = { clientX: e.clientX, clientY: e.clientY }
+    if (moveRafRef.current !== null) return
+    moveRafRef.current = window.requestAnimationFrame(() => {
+      moveRafRef.current = null
+      const drag = dragRef.current
+      const pt = pendingMoveRef.current
+      if (!drag || !pt) return
+      const dxPx = pt.clientX - drag.startX
+      const dyPx = pt.clientY - drag.startY
+      if (!drag.moved && Math.hypot(dxPx, dyPx) > 3) {
+        drag.moved = true
+        if (drag.kind === 'node') setDraggingId(drag.id)
+      }
+      const k = drag.k
+      if (drag.kind === 'pan') {
+        setView(v => ({ ...v, tx: drag.origTx + dxPx * k, ty: drag.origTy + dyPx * k }))
+      } else {
+        const nextX = drag.origX + (dxPx * k) / view.scale
+        const nextY = drag.origY + (dyPx * k) / view.scale
+        setDragOverrides(prev => ({ ...prev, [drag.id]: { x: nextX, y: nextY } }))
+      }
+    })
   }
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (moveRafRef.current !== null) {
+      window.cancelAnimationFrame(moveRafRef.current)
+      moveRafRef.current = null
+    }
+    pendingMoveRef.current = null
     const drag = dragRef.current
     dragRef.current = null
     setDraggingId(null)

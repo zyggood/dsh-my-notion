@@ -1,7 +1,7 @@
 /**
  * Crisp inline cell editors and colored pill badges for all 13 Notion property types.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { notionApi } from '../api'
@@ -79,28 +79,45 @@ export function safeHref(raw: string): string | null {
   }
 }
 
+const TIMESTAMP_FORMATTER = (() => {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return null
+  }
+})()
+
+const CURRENCY_FORMATTER = (() => {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: 'USD',
+      maximumFractionDigits: 2,
+    })
+  } catch {
+    return null
+  }
+})()
+
+const EMPTY_RELATIONS: RelationTargetItem[] = []
+const EMPTY_OPTIONS: PropertyOption[] = []
+
 export function formatTimestamp(value: unknown): string {
   if (typeof value === 'number' && Number.isFinite(value)) {
     const d = new Date(value)
     if (Number.isNaN(d.getTime())) return ''
-    return d.toLocaleDateString(undefined, {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
+    return TIMESTAMP_FORMATTER ? TIMESTAMP_FORMATTER.format(d) : d.toLocaleString()
   }
   if (typeof value === 'string' && value.trim()) {
     const d = new Date(value)
     if (Number.isNaN(d.getTime())) return value
-    return d.toLocaleDateString(undefined, {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
+    return TIMESTAMP_FORMATTER ? TIMESTAMP_FORMATTER.format(d) : d.toLocaleString()
   }
   return ''
 }
@@ -139,15 +156,7 @@ export function formatNumberValue(
     return `${Number((num * 100).toFixed(2))}%`
   }
   if (format === 'currency') {
-    try {
-      return new Intl.NumberFormat(undefined, {
-        style: 'currency',
-        currency: 'USD',
-        maximumFractionDigits: 2,
-      }).format(num)
-    } catch {
-      return `$${num.toLocaleString()}`
-    }
+    return CURRENCY_FORMATTER ? CURRENCY_FORMATTER.format(num) : `$${num.toLocaleString()}`
   }
   return num.toLocaleString()
 }
@@ -389,14 +398,14 @@ export interface PropertyCellProps {
   t?: TFn
 }
 
-export function PropertyCell({
+export const PropertyCell = memo(function PropertyCell({
   property,
   row,
   value,
   compact = false,
   readOnly = false,
   showOpenButton = false,
-  relationTargets = [],
+  relationTargets = EMPTY_RELATIONS,
   onChange,
   onCreateOption,
   onOpenRow,
@@ -465,32 +474,58 @@ export function PropertyCell({
     }
   }, [popoverOpen, property.type, property.relationDatabaseId, relSearch])
 
+  const isRelationType = property.type === 'relation'
+  const isOptionType = property.type === 'select' || property.type === 'status' || property.type === 'multi_select'
+
   const mergedRelationItems = useMemo(() => {
+    if (!isRelationType) return EMPTY_RELATIONS
+    if (relResults.length === 0) return relationTargets
     const map = new Map<string, RelationTargetItem>()
     for (const item of relationTargets) map.set(item.pageId, item)
     for (const item of relResults) map.set(item.pageId, item)
     return Array.from(map.values())
-  }, [relationTargets, relResults])
+  }, [isRelationType, relationTargets, relResults])
+
+  const relationById = useMemo(() => {
+    if (!isRelationType || mergedRelationItems.length === 0) return null
+    const map = new Map<string, RelationTargetItem>()
+    for (const item of mergedRelationItems) map.set(item.pageId, item)
+    return map
+  }, [isRelationType, mergedRelationItems])
 
   const filteredRelationItems = useMemo(() => {
+    if (!isRelationType || !popoverOpen) return EMPTY_RELATIONS
     const q = relSearch.trim().toLowerCase()
     if (!q) return mergedRelationItems
     return mergedRelationItems.filter(item => (item.title || '').toLowerCase().includes(q))
-  }, [mergedRelationItems, relSearch])
+  }, [isRelationType, popoverOpen, mergedRelationItems, relSearch])
 
-  const options = property.options ?? []
+  const options = property.options ?? EMPTY_OPTIONS
+
+  const optionByKey = useMemo(() => {
+    if (!isOptionType || options.length === 0) return null
+    const map = new Map<string, PropertyOption>()
+    for (const o of options) {
+      if (!map.has(o.id)) map.set(o.id, o)
+      if (!map.has(o.label)) map.set(o.label, o)
+    }
+    return map
+  }, [isOptionType, options])
 
   const filteredOptions = useMemo(() => {
+    if (!isOptionType || !popoverOpen) return EMPTY_OPTIONS
     const q = optionQuery.trim().toLowerCase()
     if (!q) return options
     return options.filter(o => o.label.toLowerCase().includes(q))
-  }, [options, optionQuery])
+  }, [isOptionType, popoverOpen, options, optionQuery])
 
   const canCreateOption = useMemo(() => {
+    if (!isOptionType || !popoverOpen || !onCreateOption) return false
     const label = optionQuery.trim()
-    if (!label || !onCreateOption) return false
-    return !options.some(o => o.label.toLowerCase() === label.toLowerCase())
-  }, [optionQuery, onCreateOption, options])
+    if (!label) return false
+    const lower = label.toLowerCase()
+    return !options.some(o => o.label.toLowerCase() === lower)
+  }, [isOptionType, popoverOpen, optionQuery, onCreateOption, options])
 
   const commitInlineText = () => {
     setEditing(false)
@@ -928,7 +963,7 @@ export function PropertyCell({
       >
         <div className="mn-db-pill-group">
           {selectedIds.map((id) => {
-            const opt = options.find(o => o.id === id || o.label === id)
+            const opt = optionByKey?.get(id)
             return (
               <span
                 key={id}
@@ -1025,7 +1060,7 @@ export function PropertyCell({
       >
         <div className="mn-db-pill-group">
           {linkedIds.map((pid) => {
-            const target = mergedRelationItems.find(item => item.pageId === pid)
+            const target = relationById?.get(pid)
             return (
               <span
                 key={pid}
@@ -1288,4 +1323,4 @@ export function PropertyCell({
       <span className={`mn-db-cell-text${!textVal ? ' muted' : ''}`}>{textVal}</span>
     </div>
   )
-}
+})

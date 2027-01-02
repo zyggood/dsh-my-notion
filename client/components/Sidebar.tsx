@@ -7,7 +7,7 @@
  * - Hover `+` to add child page & context menu
  * - Trash trigger
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { DatabaseTemplate } from '../db-types'
 import type { ActiveWorkspaceHint, PageMeta, SpaceItem, TFn } from '../types'
@@ -42,7 +42,7 @@ interface SidebarProps {
 
 type DropZone = 'before' | 'into' | 'after'
 
-export function Sidebar(props: SidebarProps): JSX.Element {
+export const Sidebar = memo(function Sidebar(props: SidebarProps): JSX.Element {
   const {
     t, mode = 'pinned', pinned = mode === 'pinned', width, onWidthChange, onCollapse, onTogglePin,
     spaces, pages, activeWorkspaceHints, selectedPageId,
@@ -106,22 +106,36 @@ export function Sidebar(props: SidebarProps): JSX.Element {
     }
   }, [contextMenu, templateMenu])
 
-  // Resize drag handling.
+  // Resize drag handling (mutate DOM directly via RAF, commit React state once on mouseup).
   useEffect(() => {
     if (!resizing) return
+    let latestWidth = width
+    let rafId: number | null = null
+    const left = sidebarRef.current?.getBoundingClientRect().left ?? 0
     const onMove = (e: MouseEvent) => {
-      const left = sidebarRef.current?.getBoundingClientRect().left ?? 0
-      const clamped = Math.min(440, Math.max(200, e.clientX - left))
-      onWidthChange(clamped)
+      latestWidth = Math.min(440, Math.max(200, e.clientX - left))
+      if (rafId !== null) return
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null
+        if (sidebarRef.current) sidebarRef.current.style.width = `${latestWidth}px`
+      })
     }
-    const onUp = () => setResizing(false)
+    const onUp = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      setResizing(false)
+      onWidthChange(latestWidth)
+    }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
     }
-  }, [resizing, onWidthChange])
+  }, [resizing, onWidthChange, width])
 
   const pagesById = useMemo(() => new Map(pages.map(p => [p.id, p])), [pages])
   const favorites = useMemo(() => pages.filter(p => p.isFavorite), [pages])
@@ -225,7 +239,7 @@ export function Sidebar(props: SidebarProps): JSX.Element {
             const rect = e.currentTarget.getBoundingClientRect()
             const relY = (e.clientY - rect.top) / rect.height
             const zone: DropZone = relY < 0.25 ? 'before' : (relY > 0.75 ? 'after' : 'into')
-            setDropTarget({ kind: 'page', id: page.id, zone })
+            setDropTarget(prev => (prev?.kind === 'page' && prev.id === page.id && prev.zone === zone ? prev : { kind: 'page', id: page.id, zone }))
           }}
           onDragLeave={() => {
             setDropTarget(prev => (prev?.kind === 'page' && prev.id === page.id ? null : prev))
@@ -724,4 +738,4 @@ export function Sidebar(props: SidebarProps): JSX.Element {
       )}
     </aside>
   )
-}
+})

@@ -2,7 +2,7 @@
  * Unified multi-view database controller supporting BOTH full-page database mode
  * and embedded inline / linked database block mode.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { CURATED_EMOJIS } from '../constants'
 import { notionApi } from '../api'
@@ -50,7 +50,7 @@ export interface DatabaseViewProps {
   onAskDshAi?: (schema: DatabaseSchema, rows: DatabaseRow[], totalCount: number) => void
 }
 
-export function DatabaseView({
+export const DatabaseView = memo(function DatabaseView({
   databaseId,
   t,
   embedded = false,
@@ -106,6 +106,11 @@ export function DatabaseView({
   const propsUpdateSeqRef = useRef(0)
   const rowsRef = useRef<DatabaseRow[]>([])
   rowsRef.current = rows
+  const schemaRef = useRef<DatabaseSchema | null>(null)
+  schemaRef.current = schema
+  const onSchemaChangeRef = useRef(onSchemaChange)
+  onSchemaChangeRef.current = onSchemaChange
+  const skipNextViewFetchRef = useRef<string | null>(null)
 
   // Keep activeViewId synced when switching databaseId
   useEffect(() => {
@@ -143,7 +148,7 @@ export function DatabaseView({
         setLoadingMore(true)
       } else {
         abortRef.current?.abort()
-        setLoading(prev => prev || !schema)
+        setLoading(prev => prev || !schemaRef.current)
       }
 
       const controller = new AbortController()
@@ -165,10 +170,11 @@ export function DatabaseView({
         setSchema(res.database)
         setTitleDraft(res.database.title)
         setDescDraft(res.database.description ?? '')
-        onSchemaChange?.(res.database)
+        onSchemaChangeRef.current?.(res.database)
 
         const resolvedViewId = res.view?.id ?? res.database.views[0]?.id ?? null
         if (!viewId && resolvedViewId) {
+          skipNextViewFetchRef.current = `${databaseId}::${resolvedViewId}::${search}::${refreshKey}`
           setActiveViewId(resolvedViewId)
         }
 
@@ -203,11 +209,16 @@ export function DatabaseView({
         }
       }
     },
-    [activeViewId, databaseId, debouncedSearch, onSchemaChange, schema],
+    [activeViewId, databaseId, debouncedSearch, refreshKey, setActiveViewId],
   )
 
   // Initial & reactive fetch
   useEffect(() => {
+    const fetchKey = `${databaseId}::${activeViewId ?? ''}::${debouncedSearch}::${refreshKey}`
+    if (skipNextViewFetchRef.current === fetchKey) {
+      skipNextViewFetchRef.current = null
+      return
+    }
     void fetchData({ viewId: activeViewId, offset: 0, append: false, search: debouncedSearch })
     return () => {
       abortRef.current?.abort()
@@ -1061,4 +1072,4 @@ export function DatabaseView({
       </div>
     </div>
   )
-}
+})

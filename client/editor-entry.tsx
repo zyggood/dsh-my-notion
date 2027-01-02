@@ -150,11 +150,14 @@ function registerFullLocales(locale: LocaleRegistryLike, namespace = 'dsh-my-not
 }
 
 const STYLE_ATTR = 'dsh-my-notion-editor'
+let editorStyleTag: HTMLStyleElement | null = null
 
 function ensureEditorStyles(): void {
   if (typeof document === 'undefined') return
+  if (editorStyleTag && editorStyleTag.isConnected) return
   const existing = document.querySelector<HTMLStyleElement>(`style[data-plugin="${STYLE_ATTR}"]`)
   if (existing) {
+    editorStyleTag = existing
     if (existing.textContent !== EDITOR_STYLES) existing.textContent = EDITOR_STYLES
     return
   }
@@ -162,6 +165,7 @@ function ensureEditorStyles(): void {
   tag.dataset.plugin = STYLE_ATTR
   tag.textContent = EDITOR_STYLES
   document.head.appendChild(tag)
+  editorStyleTag = tag
 }
 
 interface WorkspaceTopbarLeadingProps {
@@ -641,12 +645,22 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
   const [toast, setToast] = useState<string | null>(null)
 
   const intentBusyRef = useRef(false)
+  const toastTimerRef = useRef<number | null>(null)
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
-    window.setTimeout(() => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null
       setToast(prev => (prev === msg ? null : prev))
     }, 2200)
+  }, [])
+
+  useEffect(() => () => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current)
+      toastTimerRef.current = null
+    }
   }, [])
 
   const toggleDrawerPin = useCallback(() => {
@@ -881,8 +895,16 @@ function Workspace(props: EditorWorkspaceProps): JSX.Element {
     setLoading(true)
     setError(null)
     try {
+      let cachedBoot: import('./types').BootstrapPayload | null = null
+      if (typeof window !== 'undefined') {
+        const entry = window.__DSH_MY_NOTION_BOOT_CACHE__
+        if (entry && Date.now() - entry.at < 15_000 && entry.data) {
+          cachedBoot = entry.data as unknown as import('./types').BootstrapPayload
+          delete window.__DSH_MY_NOTION_BOOT_CACHE__
+        }
+      }
       const [data, dbList] = await Promise.all([
-        notionApi.bootstrap(),
+        cachedBoot ? Promise.resolve(cachedBoot) : notionApi.bootstrap(),
         dbApi.list().catch(() => [] as DatabaseListItem[]),
       ])
       setSpaces(data.spaces)

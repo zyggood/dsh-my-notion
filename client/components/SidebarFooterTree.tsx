@@ -710,8 +710,7 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
 
   const renderPageRows = (page: PageMeta, depth: number, visited: Set<string>): JSX.Element | null => {
     if (visited.has(page.id)) return null
-    const nextVisited = new Set(visited)
-    nextVisited.add(page.id)
+    visited.add(page.id)
     const kids = childrenByKey.get(`${page.spaceId}::${page.id}`) ?? []
     const hasKids = kids.length > 0
     const isExpanded = expandedPages.has(page.id)
@@ -719,6 +718,8 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
     const dropClass = dropTarget?.kind === 'page' && dropTarget.id === page.id
       ? ` drop-${dropTarget.zone}`
       : ''
+    const renderedKids = isExpanded ? kids.map(child => renderPageRows(child, depth + 1, visited)) : null
+    visited.delete(page.id)
 
     return (
       <div key={page.id}>
@@ -741,7 +742,7 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
             const rect = e.currentTarget.getBoundingClientRect()
             const relY = (e.clientY - rect.top) / rect.height
             const zone: DropZone = relY < 0.25 ? 'before' : (relY > 0.75 ? 'after' : 'into')
-            setDropTarget({ kind: 'page', id: page.id, zone })
+            setDropTarget(prev => (prev?.kind === 'page' && prev.id === page.id && prev.zone === zone ? prev : { kind: 'page', id: page.id, zone }))
           }}
           onDragLeave={() => {
             setDropTarget(prev => (prev?.kind === 'page' && prev.id === page.id ? null : prev))
@@ -821,7 +822,7 @@ export function SidebarFooterTree(props: FooterTreeProps): JSX.Element | null {
             </button>
           </span>
         </div>
-        {isExpanded && kids.map(child => renderPageRows(child, depth + 1, nextVisited))}
+        {renderedKids}
       </div>
     )
   }

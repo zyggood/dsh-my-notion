@@ -3,7 +3,7 @@
  * Fixed 36px row height, overscan 12 rows, automatic LoadMore near bottom,
  * smooth column resize drag handles, sticky header, hover OPEN button.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { computeColumnAggregation, VALID_AGGREGATIONS } from '../../shared/db-aggregations.js'
 import type {
@@ -25,6 +25,62 @@ const ROW_HEIGHT = 36
 const OVERSCAN = 12
 const DEFAULT_COL_WIDTH = 172
 const MIN_COL_WIDTH = 84
+const EMPTY_RELATIONS: RelationTargetItem[] = []
+
+interface DatabaseTableRowProps {
+  row: DatabaseRow
+  columns: PropertyDefinition[]
+  widths: number[]
+  tint: string | null
+  relationTargets: Record<string, RelationTargetItem[]>
+  onUpdateCell: (row: DatabaseRow, property: PropertyDefinition, value: unknown) => void
+  onCreateOption: (propertyId: string, label: string, color: OptionColor) => Promise<PropertyOption | null>
+  onOpenRow: (pageId: string, mode: 'peek' | 'full') => void
+  onTriggerAiAutofill?: (row: DatabaseRow, property: PropertyDefinition) => void
+  aiBusyKeys?: ReadonlySet<string>
+  aiBusyColumnId: string | null
+  t?: TFn
+}
+
+const DatabaseTableRow = memo(function DatabaseTableRow({
+  row,
+  columns,
+  widths,
+  tint,
+  relationTargets,
+  onUpdateCell,
+  onCreateOption,
+  onOpenRow,
+  onTriggerAiAutofill,
+  aiBusyKeys,
+  aiBusyColumnId,
+  t,
+}: DatabaseTableRowProps): JSX.Element {
+  return (
+    <div className={`mn-db-table-row${tint ? ` mn-db-row-tint-${tint}` : ''}`}>
+      {columns.map((col, idx) => {
+        const value = col.type === 'title' ? row.title : row.properties[col.id]
+        return (
+          <div key={col.id} className="mn-db-td" style={{ width: widths[idx] }}>
+            <PropertyCell
+              property={col}
+              row={row}
+              value={value}
+              showOpenButton={col.type === 'title'}
+              relationTargets={col.type === 'relation' ? (relationTargets[col.id] ?? EMPTY_RELATIONS) : EMPTY_RELATIONS}
+              onChange={(nextVal) => onUpdateCell(row, col, nextVal)}
+              onCreateOption={onCreateOption}
+              onOpenRow={onOpenRow}
+              onTriggerAiAutofill={col.type === 'ai_autofill' ? onTriggerAiAutofill : undefined}
+              aiGenerating={col.type === 'ai_autofill' && (aiBusyColumnId === col.id || Boolean(aiBusyKeys?.has(`${row.pageId}:${col.id}`)))}
+              t={t}
+            />
+          </div>
+        )
+      })}
+    </div>
+  )
+})
 
 const AGGREGATION_LABELS: Record<string, string> = {
   none: 'None',
@@ -160,6 +216,7 @@ export function DatabaseTable({
   const [resizingColId, setResizingColId] = useState<string | null>(null)
   const loadMoreTriggeredRef = useRef(false)
   const rafRef = useRef<number | null>(null)
+  const resizeCleanupRef = useRef<(() => void) | null>(null)
 
   const columns = useMemo(() => {
     const sorted = [...schema.properties].sort((a, b) => a.sortOrder - b.sortOrder)
@@ -225,24 +282,42 @@ export function DatabaseTable({
 
   useEffect(() => () => {
     if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current)
+    if (resizeCleanupRef.current) {
+      resizeCleanupRef.current()
+      resizeCleanupRef.current = null
+    }
   }, [])
 
-  // Column resize drag handler
+  // Column resize drag handler (RAF-throttled)
   const startResize = useCallback(
     (e: React.MouseEvent, prop: PropertyDefinition) => {
       e.preventDefault()
       e.stopPropagation()
       const startX = e.clientX
       const startW = getColWidth(prop)
+      let latestW = startW
+      let moveRaf: number | null = null
       setResizingColId(prop.id)
 
       const onMove = (ev: MouseEvent) => {
-        const nextW = Math.max(MIN_COL_WIDTH, Math.round(startW + (ev.clientX - startX)))
-        setLiveWidths(prev => ({ ...prev, [prop.id]: nextW }))
+        latestW = Math.max(MIN_COL_WIDTH, Math.round(startW + (ev.clientX - startX)))
+        if (moveRaf !== null) return
+        moveRaf = window.requestAnimationFrame(() => {
+          moveRaf = null
+          setLiveWidths(prev => (prev[prop.id] === latestW ? prev : { ...prev, [prop.id]: latestW }))
+        })
       }
-      const onUp = (ev: MouseEvent) => {
+      const cleanup = () => {
+        if (moveRaf !== null) {
+          window.cancelAnimationFrame(moveRaf)
+          moveRaf = null
+        }
         window.removeEventListener('mousemove', onMove)
         window.removeEventListener('mouseup', onUp)
+        if (resizeCleanupRef.current === cleanup) resizeCleanupRef.current = null
+      }
+      const onUp = (ev: MouseEvent) => {
+        cleanup()
         setResizingColId(null)
         const finalW = Math.max(MIN_COL_WIDTH, Math.round(startW + (ev.clientX - startX)))
         setLiveWidths(prev => {
@@ -252,13 +327,16 @@ export function DatabaseTable({
         })
         onResizeColumn(prop.id, finalW)
       }
+      if (resizeCleanupRef.current) resizeCleanupRef.current()
+      resizeCleanupRef.current = cleanup
       window.addEventListener('mousemove', onMove)
       window.addEventListener('mouseup', onUp)
     },
     [getColWidth, onResizeColumn],
   )
 
-  const totalWidth = columns.reduce((acc, col) => acc + getColWidth(col), 0)
+  const columnWidths = useMemo(() => columns.map(col => getColWidth(col)), [columns, getColWidth])
+  const totalWidth = useMemo(() => columnWidths.reduce((acc, w) => acc + w, 0), [columnWidths])
 
   const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN)
   const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2
@@ -270,6 +348,20 @@ export function DatabaseTable({
 
   const propMap = useMemo(() => new Map(schema.properties.map(p => [p.id, p])), [schema.properties])
   const conditionalRules = view?.config?.conditionalRules ?? []
+
+  // Memoize full-table column aggregations so vertical scrolling & column resize are O(1).
+  const columnSummaries = useMemo(() => {
+    const aggs = view?.config?.columnAggregations
+    return columns.map((col) => {
+      const selected = aggs?.[col.id] ?? 'none'
+      const summary = computeColumnAggregation(
+        col as unknown as Record<string, unknown>,
+        rows as unknown as Record<string, unknown>[],
+        selected,
+      )
+      return { selected, summary }
+    })
+  }, [columns, rows, view?.config?.columnAggregations])
 
   const getRowTint = (row: DatabaseRow): string | null => {
     for (const rule of conditionalRules) {
@@ -334,47 +426,31 @@ export function DatabaseTable({
           {/* Windowed Virtual Rows */}
           {topSpacerHeight > 0 && <div style={{ height: topSpacerHeight, flexShrink: 0 }} />}
 
-          {slice.map((row) => {
-            const tint = getRowTint(row)
-            return (
-              <div key={row.pageId} className={`mn-db-table-row${tint ? ` mn-db-row-tint-${tint}` : ''}`}>
-                {columns.map((col) => {
-                  const width = getColWidth(col)
-                  const value = col.type === 'title' ? row.title : row.properties[col.id]
-                  return (
-                    <div key={col.id} className="mn-db-td" style={{ width }}>
-                      <PropertyCell
-                        property={col}
-                        row={row}
-                        value={value}
-                        showOpenButton={col.type === 'title'}
-                        relationTargets={col.type === 'relation' ? relationTargets[col.id] : undefined}
-                        onChange={(nextVal) => onUpdateCell(row, col, nextVal)}
-                        onCreateOption={onCreateOption}
-                        onOpenRow={onOpenRow}
-                        onTriggerAiAutofill={col.type === 'ai_autofill' ? onTriggerAiAutofill : undefined}
-                        aiGenerating={col.type === 'ai_autofill' && (aiBusyColumnId === col.id || Boolean(aiBusyKeys?.has(`${row.pageId}:${col.id}`)))}
-                        t={t}
-                      />
-                    </div>
-                  )
-                })}
-              </div>
-            )
-          })}
+          {slice.map((row) => (
+            <DatabaseTableRow
+              key={row.pageId}
+              row={row}
+              columns={columns}
+              widths={columnWidths}
+              tint={getRowTint(row)}
+              relationTargets={relationTargets}
+              onUpdateCell={onUpdateCell}
+              onCreateOption={onCreateOption}
+              onOpenRow={onOpenRow}
+              onTriggerAiAutofill={onTriggerAiAutofill}
+              aiBusyKeys={aiBusyKeys}
+              aiBusyColumnId={aiBusyColumnId}
+              t={t}
+            />
+          ))}
 
           {bottomSpacerHeight > 0 && <div style={{ height: bottomSpacerHeight, flexShrink: 0 }} />}
 
           {/* Column summary / aggregation footer */}
           <div className="mn-db-table-footer" role="row">
-            {columns.map((col) => {
-              const width = getColWidth(col)
-              const selected = view?.config?.columnAggregations?.[col.id] ?? 'none'
-              const summary = computeColumnAggregation(
-                col as unknown as Record<string, unknown>,
-                rows as unknown as Record<string, unknown>[],
-                selected,
-              )
+            {columns.map((col, idx) => {
+              const width = columnWidths[idx]
+              const { selected, summary } = columnSummaries[idx]
               return (
                 <div key={col.id} className="mn-db-agg-cell" style={{ width }}>
                   <select

@@ -340,16 +340,19 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
     }
   }, [activeSpaceId, importSpaceId, spaces])
 
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busy && !pickerOpen) {
         event.preventDefault()
-        onClose()
+        onCloseRef.current()
       }
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [busy, pickerOpen, onClose])
+  }, [busy, pickerOpen])
 
   const selectTab = (nextTab: PortabilityTab) => {
     if (busy) return
@@ -1359,8 +1362,29 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
           }}
         />
       )}
+</div>
+  )
+}
 
-      <style>{`
+const PORT_STYLE_ATTR = 'dsh-my-notion-portability'
+let portStyleTag: HTMLStyleElement | null = null
+
+function ensurePortabilityStyles(): void {
+  if (typeof document === 'undefined') return
+  if (portStyleTag && portStyleTag.isConnected) return
+  const existing = document.querySelector<HTMLStyleElement>(`style[data-plugin="${PORT_STYLE_ATTR}"]`)
+  if (existing) {
+    portStyleTag = existing
+    return
+  }
+  const tag = document.createElement('style')
+  tag.dataset.plugin = PORT_STYLE_ATTR
+  tag.textContent = PORTABILITY_STYLES
+  document.head.appendChild(tag)
+  portStyleTag = tag
+}
+
+const PORTABILITY_STYLES = `
         .mn-port-backdrop {
           position: fixed;
           inset: 0;
@@ -1762,7 +1786,4 @@ export function DataPortabilityModal(props: DataPortabilityModalProps): JSX.Elem
             padding-right: 16px;
           }
         }
-      `}</style>
-    </div>
-  )
-}
+      `

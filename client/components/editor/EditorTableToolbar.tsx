@@ -1,6 +1,7 @@
 /**
  * Portaled compact two-level Table Floating Toolbar (Notion/Feishu style).
  */
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor } from '@tiptap/core'
 import type { TFn } from '../../types'
@@ -35,6 +36,16 @@ export function EditorTableToolbar({
   onEqualizeColumns,
   onDeleteTable,
 }: EditorTableToolbarProps): JSX.Element | null {
+  const [, setTick] = useState(0)
+
+  useEffect(() => {
+    const onTx = () => setTick(n => (n + 1) & 0x3fffffff)
+    editor.on('transaction', onTx)
+    return () => {
+      editor.off('transaction', onTx)
+    }
+  }, [editor])
+
   if (typeof document === 'undefined') return null
 
   const currentBg = String(

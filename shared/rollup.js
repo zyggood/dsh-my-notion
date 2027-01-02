@@ -235,6 +235,43 @@ function emptyRowResult(rollups) {
   return out
 }
 
+function arrayMin(numbers) {
+  let min = numbers[0]
+  for (let i = 1; i < numbers.length; i += 1) {
+    if (numbers[i] < min) min = numbers[i]
+  }
+  return min
+}
+
+function arrayMax(numbers) {
+  let max = numbers[0]
+  for (let i = 1; i < numbers.length; i += 1) {
+    if (numbers[i] > max) max = numbers[i]
+  }
+  return max
+}
+
+function collectNumericValues(entries) {
+  const numbers = /** @type {number[]} */ ([])
+  for (const entry of entries) {
+    let entryNumeric = false
+    if (!isEmptyValue(entry.value)) {
+      const entryValues = flattenLeaves(entry.value)
+      for (const value of entryValues) {
+        const numeric = numericValue(value)
+        if (numeric !== null) {
+          numbers.push(numeric)
+          entryNumeric = true
+        }
+      }
+    }
+    if (!entryNumeric && typeof entry.sortNumber === 'number' && Number.isFinite(entry.sortNumber)) {
+      numbers.push(entry.sortNumber)
+    }
+  }
+  return numbers
+}
+
 /**
  * Calculate every supported rollup function from linked target entries.
  * @param {string} func
@@ -243,55 +280,66 @@ function emptyRowResult(rollups) {
  */
 function computeRollup(func, entries) {
   const total = entries.length
-  const values = entries.map(entry => entry.value)
-  const nonEmptyEntries = values.filter(value => !isEmptyValue(value))
-  const leaves = []
-  for (const value of values) {
-    if (isEmptyValue(value)) continue
-    for (const leaf of flattenLeaves(value)) {
-      if (!isEmptyValue(leaf)) leaves.push(leaf)
-    }
-  }
+  if (func === 'count_all') return total
 
   switch (func) {
-    case 'count_all':
-      return total
-
     case 'count_values':
-      return nonEmptyEntries.length
+    case 'count_not_empty': {
+      let count = 0
+      for (const entry of entries) {
+        if (!isEmptyValue(entry.value)) count += 1
+      }
+      return count
+    }
+
+    case 'count_empty': {
+      let empty = 0
+      for (const entry of entries) {
+        if (isEmptyValue(entry.value)) empty += 1
+      }
+      return empty
+    }
+
+    case 'percent_empty': {
+      let empty = 0
+      for (const entry of entries) {
+        if (isEmptyValue(entry.value)) empty += 1
+      }
+      return percent(empty, total)
+    }
+
+    case 'percent_not_empty': {
+      let nonEmpty = 0
+      for (const entry of entries) {
+        if (!isEmptyValue(entry.value)) nonEmpty += 1
+      }
+      return percent(nonEmpty, total)
+    }
 
     case 'count_unique': {
       const unique = new Set()
-      for (const leaf of leaves) unique.add(stableKey(leaf))
+      for (const entry of entries) {
+        if (isEmptyValue(entry.value)) continue
+        for (const leaf of flattenLeaves(entry.value)) {
+          if (!isEmptyValue(leaf)) unique.add(stableKey(leaf))
+        }
+      }
       return unique.size
     }
-
-    case 'count_empty':
-      return total - nonEmptyEntries.length
-
-    case 'count_not_empty':
-      return nonEmptyEntries.length
-
-    case 'percent_empty':
-      return percent(total - nonEmptyEntries.length, total)
-
-    case 'percent_not_empty':
-      return percent(nonEmptyEntries.length, total)
 
     case 'sum': {
       let sum = 0
       let found = false
       for (const entry of entries) {
-        const entryValues = isEmptyValue(entry.value)
-          ? []
-          : flattenLeaves(entry.value)
         let entryNumeric = false
-        for (const value of entryValues) {
-          const numeric = numericValue(value)
-          if (numeric !== null) {
-            sum += numeric
-            found = true
-            entryNumeric = true
+        if (!isEmptyValue(entry.value)) {
+          for (const value of flattenLeaves(entry.value)) {
+            const numeric = numericValue(value)
+            if (numeric !== null) {
+              sum += numeric
+              found = true
+              entryNumeric = true
+            }
           }
         }
         if (!entryNumeric && typeof entry.sortNumber === 'number' && Number.isFinite(entry.sortNumber)) {
@@ -303,45 +351,26 @@ function computeRollup(func, entries) {
     }
 
     case 'average': {
-      const numbers = /** @type {number[]} */ ([])
-      for (const entry of entries) {
-        const entryValues = isEmptyValue(entry.value)
-          ? []
-          : flattenLeaves(entry.value)
-        let entryNumeric = false
-        for (const value of entryValues) {
-          const numeric = numericValue(value)
-          if (numeric !== null) {
-            numbers.push(numeric)
-            entryNumeric = true
-          }
-        }
-        if (!entryNumeric && typeof entry.sortNumber === 'number' && Number.isFinite(entry.sortNumber)) numbers.push(entry.sortNumber)
-      }
+      const numbers = collectNumericValues(entries)
       if (numbers.length === 0) return null
-      return numbers.reduce((sum, value) => sum + value, 0) / numbers.length
+      let sum = 0
+      for (const n of numbers) sum += n
+      return sum / numbers.length
     }
 
     case 'min':
     case 'max': {
-      const numbers = /** @type {number[]} */ ([])
-      for (const entry of entries) {
-        const entryValues = isEmptyValue(entry.value)
-          ? []
-          : flattenLeaves(entry.value)
-        let entryNumeric = false
-        for (const value of entryValues) {
-          const numeric = numericValue(value)
-          if (numeric !== null) {
-            numbers.push(numeric)
-            entryNumeric = true
-          }
-        }
-        if (!entryNumeric && typeof entry.sortNumber === 'number' && Number.isFinite(entry.sortNumber)) numbers.push(entry.sortNumber)
+      const numbers = collectNumericValues(entries)
+      if (numbers.length > 0) {
+        return func === 'min' ? arrayMin(numbers) : arrayMax(numbers)
       }
 
-      if (numbers.length > 0) {
-        return func === 'min' ? Math.min(...numbers) : Math.max(...numbers)
+      const leaves = []
+      for (const entry of entries) {
+        if (isEmptyValue(entry.value)) continue
+        for (const leaf of flattenLeaves(entry.value)) {
+          if (!isEmptyValue(leaf)) leaves.push(leaf)
+        }
       }
 
       let selected = null
@@ -363,16 +392,20 @@ function computeRollup(func, entries) {
     }
 
     case 'show_original':
-      return values.map(value => (value === undefined ? null : value))
+      return entries.map(entry => (entry.value === undefined ? null : entry.value))
 
     case 'show_unique': {
       const unique = []
       const seen = new Set()
-      for (const leaf of leaves) {
-        const key = stableKey(leaf)
-        if (seen.has(key)) continue
-        seen.add(key)
-        unique.push(leaf)
+      for (const entry of entries) {
+        if (isEmptyValue(entry.value)) continue
+        for (const leaf of flattenLeaves(entry.value)) {
+          if (isEmptyValue(leaf)) continue
+          const key = stableKey(leaf)
+          if (seen.has(key)) continue
+          seen.add(key)
+          unique.push(leaf)
+        }
       }
       return unique
     }
@@ -402,9 +435,10 @@ function targetValueFor(target, targetPropertyId, metaField) {
  * @param {{ prepare: (sql: string) => { all: (...params: unknown[]) => Record<string, unknown>[] } }} db
  * @param {{ properties?: Record<string, unknown>[] }} databaseSchema
  * @param {string[]} pageIds
+ * @param {{ targetSchemasByDbId?: Map<string, Record<string, unknown>[]> }} [options]
  * @returns {Map<string, Record<string, unknown>>}
  */
-export function computeRollupValues(db, databaseSchema, pageIds) {
+export function computeRollupValues(db, databaseSchema, pageIds, options = {}) {
   const sourceIds = Array.isArray(pageIds) ? pageIds : []
   const result = new Map()
   for (const pageId of sourceIds) result.set(pageId, {})
@@ -439,10 +473,13 @@ export function computeRollupValues(db, databaseSchema, pageIds) {
   }
 
   /** @type {Map<string, Record<string, unknown>[]>} */
-  const targetSchemasByDbId = new Map()
-  if (targetDbIds.size > 0) {
+  const targetSchemasByDbId = options?.targetSchemasByDbId instanceof Map
+    ? options.targetSchemasByDbId
+    : new Map()
+  const missingTargetDbIds = [...targetDbIds].filter(id => !targetSchemasByDbId.has(id))
+  if (missingTargetDbIds.length > 0) {
     try {
-      for (const dbIdChunk of chunkArray([...targetDbIds], 400)) {
+      for (const dbIdChunk of chunkArray(missingTargetDbIds, 400)) {
         const dbPlaceholders = dbIdChunk.map(() => '?').join(', ')
         const dbRows = db.prepare(`
           SELECT id, properties_json
@@ -486,6 +523,11 @@ export function computeRollupValues(db, databaseSchema, pageIds) {
 
   if (relationIds.size === 0) return result
 
+  const needsOrder = rollups.some(r =>
+    !invalidRollupIds.has(String(r.id)) && (r.rollupFunction === 'show_original' || r.rollupFunction === 'show_unique'),
+  )
+  const orderSql = needsOrder ? 'ORDER BY p.sort_order ASC, p.created_at ASC, r.target_page_id ASC' : ''
+
   const relationIdList = [...relationIds]
   const relationPlaceholders = relationIdList.map(() => '?').join(', ')
   const relationChunkSize = Math.max(1, Math.min(400, MAX_SQL_PARAMS - relationIdList.length))
@@ -508,7 +550,7 @@ export function computeRollupValues(db, databaseSchema, pageIds) {
         WHERE p.is_trashed = 0
           AND r.source_page_id IN (${sourcePlaceholders})
           AND r.property_id IN (${relationPlaceholders})
-        ORDER BY p.sort_order ASC, p.created_at ASC, r.target_page_id ASC
+        ${orderSql}
       `)
       relationStmtCache.set(sourceChunk.length, stmt)
     }

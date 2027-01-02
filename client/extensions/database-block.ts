@@ -6,7 +6,7 @@
  * Receives callbacks either via `DatabaseEmbedProvider` context or extension options.
  * Also exports `insertDatabaseEmbed(editor, attrs)` and `DatabaseEmbedPicker`.
  */
-import { createContext, createElement, useContext, useEffect, useState } from 'react'
+import { createContext, createElement, memo, useContext, useEffect, useMemo, useState } from 'react'
 import { Node, mergeAttributes, type Editor } from '@tiptap/core'
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react'
 
@@ -39,9 +39,13 @@ export interface DatabaseEmbedProviderProps extends DatabaseEmbedContextValue {
 
 export function DatabaseEmbedProvider(props: DatabaseEmbedProviderProps): JSX.Element {
   const { children, t, onOpenRow, onOpenDatabasePage, availableDatabases, refreshKey } = props
+  const value = useMemo<DatabaseEmbedContextValue>(
+    () => ({ t, onOpenRow, onOpenDatabasePage, availableDatabases, refreshKey }),
+    [t, onOpenRow, onOpenDatabasePage, availableDatabases, refreshKey],
+  )
   return createElement(
     DatabaseEmbedContext.Provider,
-    { value: { t, onOpenRow, onOpenDatabasePage, availableDatabases, refreshKey } },
+    { value },
     children,
   )
 }
@@ -53,7 +57,7 @@ export interface DatabaseEmbedExtensionOptions {
   availableDatabases?: DatabaseListItem[]
 }
 
-function DatabaseEmbedNodeView(props: NodeViewProps): JSX.Element {
+const DatabaseEmbedNodeView = memo(function DatabaseEmbedNodeView(props: NodeViewProps): JSX.Element {
   const { node, selected, extension } = props
   const ctx = useContext(DatabaseEmbedContext)
   const opts = (extension.options ?? {}) as DatabaseEmbedExtensionOptions
@@ -103,7 +107,7 @@ function DatabaseEmbedNodeView(props: NodeViewProps): JSX.Element {
       onOpenDatabasePage,
     }),
   )
-}
+})
 
 export function createDatabaseEmbedExtension(options: DatabaseEmbedExtensionOptions = {}) {
   return Node.create<DatabaseEmbedExtensionOptions>({

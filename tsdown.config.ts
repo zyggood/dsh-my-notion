@@ -21,6 +21,31 @@ const commonDefine = {
   'import.meta.env': '{}',
 }
 
+function minifyCssTemplate(css: string): string {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([{};])\s*/g, '$1')
+    .replace(/,\s+/g, ',')
+    .replace(/:\s+/g, ':')
+    .replace(/;\}/g, '}')
+    .trim()
+}
+
+const CSS_MINIFY_FILE_RE = /[\\/]client[\\/](?:styles[\\/][^\\/]+\.ts|shell-styles\.ts|style-tokens\.ts)$/
+
+const cssTemplateMinifyPlugin = {
+  name: 'dsh-my-notion-css-minify',
+  transform(code: string, id: string) {
+    if (!CSS_MINIFY_FILE_RE.test(id)) return null
+    const next = code.replace(/`([^`$]*)`/g, (full, inner: string) => {
+      if (!inner.includes('{') && !inner.includes(':')) return full
+      return `\`${minifyCssTemplate(inner)}\``
+    })
+    return next === code ? null : { code: next, map: null }
+  },
+}
+
 export default defineConfig([
   // 1. Tiny boot registration shell (< 40 KB minified; zero TipTap/ProseMirror).
   {
@@ -35,6 +60,7 @@ export default defineConfig([
     sourcemap: false,
     clean: false,
     minify: true,
+    plugins: [cssTemplateMinifyPlugin],
     deps: {
       neverBundle: isExternal,
       alwaysBundle: (specifier: string) => !isExternal(specifier),
@@ -62,6 +88,7 @@ export default defineConfig([
     sourcemap: false,
     clean: false,
     minify: true,
+    plugins: [cssTemplateMinifyPlugin],
     deps: {
       neverBundle: isExternal,
       alwaysBundle: (specifier: string) => !isExternal(specifier),

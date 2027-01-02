@@ -153,7 +153,9 @@ export const InlineMath = Node.create({
         dom,
         update(updatedNode) {
           if (updatedNode.type.name !== 'inlineMath') return false
-          currentLatex = String(updatedNode.attrs.latex || '')
+          const nextLatex = String(updatedNode.attrs.latex || '')
+          if (nextLatex === currentLatex) return true
+          currentLatex = nextLatex
           if (!editing) renderPreview()
           return true
         },
@@ -208,6 +210,7 @@ export function createMathBlockExtension(getT?: () => (key: string) => string) {
       return ({ node, editor, getPos }) => {
         let currentLatex = String(node.attrs.latex || '')
         let editing = !currentLatex.trim()
+        let previewTimer: number | null = null
 
         const dom = document.createElement('div')
         dom.dataset.type = 'math-block'
@@ -269,7 +272,12 @@ export function createMathBlockExtension(getT?: () => (key: string) => string) {
         }
 
         textarea.addEventListener('input', () => {
-          renderPreview(textarea.value)
+          const val = textarea.value
+          if (previewTimer !== null) window.clearTimeout(previewTimer)
+          previewTimer = window.setTimeout(() => {
+            previewTimer = null
+            renderPreview(val)
+          }, 120)
         })
 
         textarea.addEventListener('keydown', (e) => {
@@ -327,7 +335,9 @@ export function createMathBlockExtension(getT?: () => (key: string) => string) {
           dom,
           update(updatedNode) {
             if (updatedNode.type.name !== 'mathBlock') return false
-            currentLatex = String(updatedNode.attrs.latex || '')
+            const nextLatex = String(updatedNode.attrs.latex || '')
+            if (nextLatex === currentLatex) return true
+            currentLatex = nextLatex
             dom.dataset.latex = currentLatex
             if (!editing) renderPreview(currentLatex)
             return true
@@ -337,6 +347,12 @@ export function createMathBlockExtension(getT?: () => (key: string) => string) {
           },
           ignoreMutation() {
             return true
+          },
+          destroy() {
+            if (previewTimer !== null) {
+              window.clearTimeout(previewTimer)
+              previewTimer = null
+            }
           },
         }
       }

@@ -2,7 +2,7 @@
  * Clean compact Notion List view with icon, title, right-aligned property pills,
  * hover OPEN button, + New footer, and Load more pagination.
  */
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 
 import type {
   DatabaseRow,
@@ -31,6 +31,77 @@ export interface DatabaseListProps {
   onCreateRow: () => void
   t?: TFn
 }
+
+const EMPTY_RELATIONS: RelationTargetItem[] = []
+
+interface ListRowItemProps {
+  row: DatabaseRow
+  rowProps: PropertyDefinition[]
+  relationTargets: Record<string, RelationTargetItem[]>
+  onOpenRow: (pageId: string, mode: 'peek' | 'full') => void
+  onUpdateCell: (row: DatabaseRow, property: PropertyDefinition, value: unknown) => void
+  onCreateOption: (propertyId: string, label: string, color: OptionColor) => Promise<PropertyOption | null>
+  t?: TFn
+}
+
+const ListRowItem = memo(function ListRowItem({
+  row,
+  rowProps,
+  relationTargets,
+  onOpenRow,
+  onUpdateCell,
+  onCreateOption,
+  t,
+}: ListRowItemProps): JSX.Element {
+  const untitled = t ? t('page.untitled') : 'Untitled'
+  const openLabel = t ? t('db.open') : 'Open'
+  return (
+    <div className="mn-db-list-row" onClick={() => onOpenRow(row.pageId, 'peek')}>
+      <div className="mn-db-list-left">
+        <span style={{ fontSize: 15, flexShrink: 0 }}>{row.icon || '📄'}</span>
+        <span className="mn-db-list-title">{row.title || untitled}</span>
+      </div>
+
+      <div className="mn-db-list-right">
+        {rowProps.map((prop) => {
+          const val = row.properties[prop.id]
+          const isEmpty =
+            val === null ||
+            val === undefined ||
+            val === '' ||
+            (Array.isArray(val) && val.length === 0)
+          if (isEmpty && prop.type !== 'checkbox') return null
+          return (
+            <PropertyCell
+              key={prop.id}
+              property={prop}
+              row={row}
+              value={val}
+              compact
+              readOnly={prop.type !== 'checkbox'}
+              relationTargets={prop.type === 'relation' ? (relationTargets[prop.id] ?? EMPTY_RELATIONS) : EMPTY_RELATIONS}
+              onChange={(nextVal) => onUpdateCell(row, prop, nextVal)}
+              onCreateOption={onCreateOption}
+              onOpenRow={onOpenRow}
+              t={t}
+            />
+          )
+        })}
+
+        <button
+          type="button"
+          className="mn-db-cell-open-btn"
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpenRow(row.pageId, 'peek')
+          }}
+        >
+          {openLabel}
+        </button>
+      </div>
+    </div>
+  )
+})
 
 export function DatabaseList({
   schema,
@@ -71,56 +142,16 @@ export function DatabaseList({
           <div className="mn-db-empty">{tx('db.noItems', 'No items yet. Click "+ New" to add one.')}</div>
         ) : (
           rows.map((row) => (
-            <div
+            <ListRowItem
               key={row.pageId}
-              className="mn-db-list-row"
-              onClick={() => onOpenRow(row.pageId, 'peek')}
-            >
-              <div className="mn-db-list-left">
-                <span style={{ fontSize: 15, flexShrink: 0 }}>{row.icon || '📄'}</span>
-                <span className="mn-db-list-title">{row.title || tx('page.untitled', 'Untitled')}</span>
-              </div>
-
-              <div className="mn-db-list-right">
-                {rowProps.map((prop) => {
-                  const val = row.properties[prop.id]
-                  const isEmpty =
-                    val === null ||
-                    val === undefined ||
-                    val === '' ||
-                    (Array.isArray(val) && val.length === 0)
-                  if (isEmpty && prop.type !== 'checkbox') return null
-                  return (
-                    <PropertyCell
-                      key={prop.id}
-                      property={prop}
-                      row={row}
-                      value={val}
-                      compact
-                      readOnly={prop.type !== 'checkbox'}
-                      relationTargets={
-                        prop.type === 'relation' ? relationTargets[prop.id] : undefined
-                      }
-                      onChange={(nextVal) => onUpdateCell(row, prop, nextVal)}
-                      onCreateOption={onCreateOption}
-                      onOpenRow={onOpenRow}
-                      t={t}
-                    />
-                  )
-                })}
-
-                <button
-                  type="button"
-                  className="mn-db-cell-open-btn"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onOpenRow(row.pageId, 'peek')
-                  }}
-                >
-                  {tx('db.open', 'Open')}
-                </button>
-              </div>
-            </div>
+              row={row}
+              rowProps={rowProps}
+              relationTargets={relationTargets}
+              onOpenRow={onOpenRow}
+              onUpdateCell={onUpdateCell}
+              onCreateOption={onCreateOption}
+              t={t}
+            />
           ))
         )}
 

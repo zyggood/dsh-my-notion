@@ -41,13 +41,18 @@ interface Bucket {
   color: string
 }
 
-function formatGroupLabel(raw: unknown, prop: DatabaseSchema['properties'][number] | undefined, t: TFn): { key: string; label: string } {
+function formatGroupLabel(
+  raw: unknown,
+  prop: DatabaseSchema['properties'][number] | undefined,
+  optionLabelMap: Map<string, string> | null,
+  t: TFn,
+): { key: string; label: string } {
   if (raw === null || raw === undefined || raw === '' || (Array.isArray(raw) && raw.length === 0)) {
     return { key: '__empty__', label: t('chart.empty') }
   }
-  if (prop && (prop.type === 'select' || prop.type === 'status') && Array.isArray(prop.options)) {
-    const opt = prop.options.find(o => o.id === raw)
-    return { key: String(raw), label: opt?.label || String(raw) }
+  if (optionLabelMap && prop && (prop.type === 'select' || prop.type === 'status')) {
+    const key = String(raw)
+    return { key, label: optionLabelMap.get(key) || key }
   }
   if (typeof raw === 'boolean') {
     return { key: raw ? 'true' : 'false', label: raw ? '✓' : '—' }
@@ -58,6 +63,8 @@ function formatGroupLabel(raw: unknown, prop: DatabaseSchema['properties'][numbe
   }
   return { key: String(raw), label: String(raw) }
 }
+
+const MAX_CHART_BUCKETS = 50
 
 export function DatabaseChart({
   schema,
@@ -89,15 +96,23 @@ export function DatabaseChart({
   const yProp = chart.yPropertyId ? schema.properties.find(p => p.id === chart.yPropertyId) : numericProps[0]
 
   const buckets = useMemo<Bucket[]>(() => {
+    let optionLabelMap: Map<string, string> | null = null
+    if (xProp && Array.isArray(xProp.options) && xProp.options.length > 0) {
+      optionLabelMap = new Map()
+      for (const o of xProp.options) {
+        if (o?.id !== undefined) optionLabelMap.set(o.id, o.label || o.id)
+      }
+    }
+
     const map = new Map<string, { label: string; rows: DatabaseRow[]; nums: number[] }>()
     for (const row of rows) {
       const rawX = xProp ? (xProp.type === 'title' ? row.title : row.properties[xProp.id]) : row.title
       const values = xProp?.type === 'multi_select' && Array.isArray(rawX) && rawX.length > 0
         ? rawX.map(item => {
-            const opt = xProp.options?.find(o => o.id === item)
-            return { key: String(item), label: opt?.label || String(item) }
+            const key = String(item)
+            return { key, label: optionLabelMap?.get(key) || key }
           })
-        : [formatGroupLabel(rawX, xProp, t)]
+        : [formatGroupLabel(rawX, xProp, optionLabelMap, t)]
       for (const { key, label } of values) {
         let entry = map.get(key)
         if (!entry) {
@@ -111,7 +126,7 @@ export function DatabaseChart({
         }
       }
     }
-    return [...map.entries()].map(([key, entry], i) => {
+    const built: Bucket[] = [...map.entries()].map(([key, entry], i) => {
       let value = entry.rows.length
       if (chart.yAggregation === 'sum') {
         value = entry.nums.reduce((acc, n) => acc + n, 0)
@@ -126,10 +141,33 @@ export function DatabaseChart({
         color: CHART_PALETTE[i % CHART_PALETTE.length],
       }
     })
+    if (built.length <= MAX_CHART_BUCKETS) return built
+    const sorted = [...built].sort((a, b) => b.value - a.value)
+    const head = sorted.slice(0, MAX_CHART_BUCKETS - 1)
+    const tail = sorted.slice(MAX_CHART_BUCKETS - 1)
+    const otherRows: DatabaseRow[] = []
+    let otherValue = 0
+    for (const b of tail) {
+      otherValue += b.value
+      for (const r of b.rows) otherRows.push(r)
+    }
+    head.push({
+      key: '__other__',
+      label: t('chart.other') === 'chart.other' ? 'Other' : t('chart.other'),
+      value: Math.round(otherValue * 100) / 100,
+      rows: otherRows,
+      color: '#94a3b8',
+    })
+    return head
   }, [rows, xProp, yProp, chart.yAggregation, t])
 
-  const maxVal = Math.max(1, ...buckets.map(b => b.value))
-  const totalVal = Math.max(1e-9, buckets.reduce((acc, b) => acc + Math.max(0, b.value), 0))
+  let maxVal = 1
+  let totalValSum = 0
+  for (const b of buckets) {
+    if (b.value > maxVal) maxVal = b.value
+    if (b.value > 0) totalValSum += b.value
+  }
+  const totalVal = Math.max(1e-9, totalValSum)
   const selectedBucket = selectedKey ? buckets.find(b => b.key === selectedKey) ?? null : null
 
   const updateChart = (patch: Partial<ChartConfig>) => {

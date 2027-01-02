@@ -106,23 +106,27 @@ export function createTableOfContentsExtension(getT: () => (key: string) => stri
         dom.appendChild(header)
         dom.appendChild(list)
 
+        let refreshTimer: number | null = null
+        let lastSig = '__init__'
+
         const refresh = () => {
           const t = getT()
           header.textContent = t('toc.title')
-          list.innerHTML = ''
           const headings: Array<{ level: number; text: string; pos: number }> = []
+          let sig = `${t('toc.title')}\n`
           editor.state.doc.descendants((node, pos) => {
             if (node.type.name === 'heading') {
               const text = node.textContent.trim()
               if (text) {
-                headings.push({
-                  level: Math.min(3, Math.max(1, Number(node.attrs.level) || 1)),
-                  text,
-                  pos,
-                })
+                const level = Math.min(3, Math.max(1, Number(node.attrs.level) || 1))
+                headings.push({ level, text, pos })
+                sig += `${level}:${pos}:${text}\n`
               }
             }
           })
+          if (sig === lastSig) return
+          lastSig = sig
+          list.innerHTML = ''
           if (headings.length === 0) {
             const empty = document.createElement('div')
             empty.className = 'mn-toc-empty'
@@ -157,7 +161,12 @@ export function createTableOfContentsExtension(getT: () => (key: string) => stri
         }
 
         const onTx = ({ transaction }: { transaction: { docChanged: boolean } }) => {
-          if (transaction.docChanged) refresh()
+          if (!transaction.docChanged) return
+          if (refreshTimer !== null) window.clearTimeout(refreshTimer)
+          refreshTimer = window.setTimeout(() => {
+            refreshTimer = null
+            refresh()
+          }, 150)
         }
         editor.on('transaction', onTx)
         refresh()
@@ -171,6 +180,10 @@ export function createTableOfContentsExtension(getT: () => (key: string) => stri
             return true
           },
           destroy() {
+            if (refreshTimer !== null) {
+              window.clearTimeout(refreshTimer)
+              refreshTimer = null
+            }
             editor.off('transaction', onTx)
           },
         }

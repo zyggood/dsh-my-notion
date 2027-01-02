@@ -108,46 +108,87 @@ export function isCellSelection(sel: unknown): boolean {
   return Boolean(sel && typeof sel === 'object' && '$anchorCell' in sel)
 }
 
-export function getTopLevelBlockAtY(editor: Editor, container: HTMLElement, clientY: number): HoveredBlock | null {
+export function getTopLevelBlockAtY(
+  editor: Editor,
+  container: HTMLElement,
+  clientY: number,
+  targetEl?: EventTarget | null,
+): HoveredBlock | null {
   const dom = editor.view.dom as HTMLElement
-  const containerRect = container.getBoundingClientRect()
-  const children = Array.from(dom.children) as HTMLElement[]
+  const children = dom.children
   const count = Math.min(editor.state.doc.childCount, children.length)
   if (count === 0) return null
 
-  const entries: { pos: number; nodeSize: number; el: HTMLElement; rect: DOMRect }[] = []
-  let pos = 0
-  for (let i = 0; i < count; i++) {
-    const childNode = editor.state.doc.child(i)
-    const el = children[i]
-    if (!el) break
-    entries.push({ pos, nodeSize: childNode.nodeSize, el, rect: el.getBoundingClientRect() })
-    pos += childNode.nodeSize
-  }
-  if (entries.length === 0) return null
+  let chosenIdx = -1
+  let chosenEl: HTMLElement | null = null
 
-  // Eliminate vertical dead zones using midpoints between consecutive blocks.
-  let chosen = entries[0]
-  if (clientY < entries[0].rect.top - 28 || clientY > entries[entries.length - 1].rect.bottom + 28) {
-    return null
-  }
-  for (let i = 0; i < entries.length; i++) {
-    const cur = entries[i]
-    const prevMid = i === 0 ? -Infinity : (entries[i - 1].rect.bottom + cur.rect.top) / 2
-    const nextMid = i === entries.length - 1 ? Infinity : (cur.rect.bottom + entries[i + 1].rect.top) / 2
-    if (clientY >= prevMid && clientY <= nextMid) {
-      chosen = cur
-      break
+  // Fast path O(1): walk up from the hovered DOM target to a direct child of editor.view.dom.
+  if (targetEl instanceof Node && dom.contains(targetEl)) {
+    let cur: Node | null = targetEl
+    while (cur && cur.parentNode !== dom) {
+      cur = cur.parentNode
+    }
+    if (cur instanceof HTMLElement && cur.parentNode === dom) {
+      for (let i = 0; i < count; i++) {
+        if (children[i] === cur) {
+          chosenIdx = i
+          chosenEl = cur
+          break
+        }
+      }
     }
   }
 
-  const blockLeft = Math.max(2, Math.round(chosen.rect.left - containerRect.left - 30))
-  const firstLineOffset = Math.min(4, Math.max(0, (Math.min(chosen.rect.height, 34) - 24) / 2))
+  // Fallback O(log B): binary search over top-level children rects by clientY.
+  if (chosenIdx === -1 || !chosenEl) {
+    const firstRect = (children[0] as HTMLElement).getBoundingClientRect()
+    const lastRect = (children[count - 1] as HTMLElement).getBoundingClientRect()
+    if (clientY < firstRect.top - 28 || clientY > lastRect.bottom + 28) return null
+
+    let lo = 0
+    let hi = count - 1
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      const el = children[mid] as HTMLElement
+      const rect = el.getBoundingClientRect()
+      if (clientY < rect.top) {
+        hi = mid - 1
+      } else if (clientY > rect.bottom) {
+        lo = mid + 1
+      } else {
+        chosenIdx = mid
+        chosenEl = el
+        break
+      }
+    }
+    if (chosenIdx === -1) {
+      // Between two blocks: pick the closer neighbor using their midpoint.
+      const prevIdx = Math.max(0, Math.min(count - 1, hi))
+      const nextIdx = Math.max(0, Math.min(count - 1, lo))
+      const prevRect = (children[prevIdx] as HTMLElement).getBoundingClientRect()
+      const nextRect = (children[nextIdx] as HTMLElement).getBoundingClientRect()
+      const mid = (prevRect.bottom + nextRect.top) / 2
+      chosenIdx = clientY <= mid ? prevIdx : nextIdx
+      chosenEl = children[chosenIdx] as HTMLElement
+    }
+  }
+
+  if (chosenIdx === -1 || !chosenEl) return null
+
+  let pos = 0
+  for (let i = 0; i < chosenIdx; i++) {
+    pos += editor.state.doc.child(i).nodeSize
+  }
+  const childNode = editor.state.doc.child(chosenIdx)
+  const containerRect = container.getBoundingClientRect()
+  const rect = chosenEl.getBoundingClientRect()
+  const blockLeft = Math.max(2, Math.round(rect.left - containerRect.left - 30))
+  const firstLineOffset = Math.min(4, Math.max(0, (Math.min(rect.height, 34) - 24) / 2))
   return {
-    pos: chosen.pos,
-    nodeSize: chosen.nodeSize,
-    top: Math.round(chosen.rect.top - containerRect.top + firstLineOffset),
+    pos,
+    nodeSize: childNode.nodeSize,
+    top: Math.round(rect.top - containerRect.top + firstLineOffset),
     left: blockLeft,
-    el: chosen.el,
+    el: chosenEl,
   }
 }

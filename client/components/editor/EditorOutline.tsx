@@ -25,23 +25,37 @@ export function EditorOutline({ editor, t, open, onClose }: EditorOutlineProps):
 
   useEffect(() => {
     if (!editor || !open) return
+    let timer: number | null = null
+    let lastSig = ''
     const extract = () => {
       const next: HeadingEntry[] = []
+      let sig = ''
       editor.state.doc.descendants((node, pos) => {
         if (node.type.name === 'heading') {
           const level = Number(node.attrs.level || 1)
           const text = node.textContent.trim()
           if (level >= 1 && level <= 3 && text) {
             next.push({ level, text, pos })
+            sig += `${level}:${pos}:${text}\n`
           }
         }
       })
+      if (sig === lastSig) return
+      lastSig = sig
       setHeadings(next)
     }
+    const schedule = () => {
+      if (timer !== null) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = null
+        extract()
+      }, 150)
+    }
     extract()
-    editor.on('update', extract)
+    editor.on('update', schedule)
     return () => {
-      editor.off('update', extract)
+      if (timer !== null) window.clearTimeout(timer)
+      editor.off('update', schedule)
     }
   }, [editor, open])
 

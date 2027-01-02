@@ -127,6 +127,10 @@ export function createNotionCodeBlock(getT: () => TFn) {
       return ({ node, editor, getPos }) => {
         let latestNode = node
         let copyTimer: number | null = null
+        let mermaidTimer: number | null = null
+        let lastRawLang: unknown = '__init__'
+        let lastMermaidText: string | null = null
+        let lastMermaidMode: 'preview' | 'split' | 'code' | null = null
         let mermaidMode: 'preview' | 'split' | 'code' = node.textContent.trim() ? 'preview' : 'split'
 
         const dom = document.createElement('div')
@@ -231,14 +235,33 @@ export function createNotionCodeBlock(getT: () => TFn) {
           }
         })
 
-        const syncMermaidView = () => {
+        const renderMermaidNow = () => {
+          const text = latestNode.textContent
+          if (text === lastMermaidText) return
+          lastMermaidText = text
+          const res = renderMermaidSvg(text)
+          if (res.ok) {
+            mermaidPreview.classList.remove('error')
+            mermaidPreview.innerHTML = res.svg
+          } else {
+            mermaidPreview.classList.add('error')
+            mermaidPreview.textContent = res.error
+          }
+        }
+
+        const syncMermaidView = (debounce = false) => {
           const isMermaid = normalizeLanguage(latestNode.attrs.language) === 'mermaid'
           modeWrap.style.display = isMermaid ? 'inline-flex' : 'none'
           dom.classList.toggle('is-mermaid', isMermaid)
           dom.dataset.mermaidMode = isMermaid ? mermaidMode : ''
           if (!isMermaid) {
+            if (mermaidTimer !== null) {
+              window.clearTimeout(mermaidTimer)
+              mermaidTimer = null
+            }
             mermaidPreview.style.display = 'none'
             pre.style.display = ''
+            lastMermaidMode = null
             return
           }
           for (const id of ['preview', 'split', 'code'] as const) {
@@ -246,21 +269,29 @@ export function createNotionCodeBlock(getT: () => TFn) {
           }
           pre.style.display = mermaidMode === 'preview' ? 'none' : ''
           mermaidPreview.style.display = mermaidMode === 'code' ? 'none' : 'flex'
+          const modeChanged = mermaidMode !== lastMermaidMode
+          lastMermaidMode = mermaidMode
           if (mermaidMode !== 'code') {
-            const res = renderMermaidSvg(latestNode.textContent)
-            if (res.ok) {
-              mermaidPreview.classList.remove('error')
-              mermaidPreview.innerHTML = res.svg
+            if (debounce && !modeChanged && latestNode.textContent !== lastMermaidText) {
+              if (mermaidTimer !== null) window.clearTimeout(mermaidTimer)
+              mermaidTimer = window.setTimeout(() => {
+                mermaidTimer = null
+                renderMermaidNow()
+              }, 150)
             } else {
-              mermaidPreview.classList.add('error')
-              mermaidPreview.textContent = res.error
+              if (mermaidTimer !== null) {
+                window.clearTimeout(mermaidTimer)
+                mermaidTimer = null
+              }
+              renderMermaidNow()
             }
           }
         }
 
+        lastRawLang = node.attrs.language
         syncSelectValue(node.attrs.language)
         syncCodeClass(node.attrs.language)
-        syncMermaidView()
+        syncMermaidView(false)
 
         select.addEventListener('change', (event) => {
           event.stopPropagation()
@@ -318,10 +349,17 @@ export function createNotionCodeBlock(getT: () => TFn) {
           contentDOM: code,
           update(updatedNode) {
             if (updatedNode.type.name !== 'codeBlock') return false
+            const prevLang = lastRawLang
+            const nextLang = updatedNode.attrs.language
             latestNode = updatedNode
-            syncSelectValue(updatedNode.attrs.language)
-            syncCodeClass(updatedNode.attrs.language)
-            syncMermaidView()
+            if (nextLang !== prevLang) {
+              lastRawLang = nextLang
+              syncSelectValue(nextLang)
+              syncCodeClass(nextLang)
+              syncMermaidView(false)
+            } else if (normalizeLanguage(nextLang) === 'mermaid') {
+              syncMermaidView(true)
+            }
             if (updatedNode.attrs.bgColor) dom.dataset.bgColor = String(updatedNode.attrs.bgColor)
             else delete dom.dataset.bgColor
             return true
@@ -340,6 +378,10 @@ export function createNotionCodeBlock(getT: () => TFn) {
             if (copyTimer !== null) {
               window.clearTimeout(copyTimer)
               copyTimer = null
+            }
+            if (mermaidTimer !== null) {
+              window.clearTimeout(mermaidTimer)
+              mermaidTimer = null
             }
           },
         }

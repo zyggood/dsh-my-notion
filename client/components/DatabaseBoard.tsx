@@ -159,11 +159,16 @@ export function DatabaseBoard({
 
     if (!groupProperty) return buckets
     const opts = groupProperty.options ?? []
+    const optByKey = new Map<string, PropertyOption>()
+    for (const o of opts) {
+      if (!optByKey.has(o.id)) optByKey.set(o.id, o)
+      if (!optByKey.has(o.label)) optByKey.set(o.label, o)
+    }
 
     for (const row of rows) {
       const raw = row.properties[groupProperty.id]
       const rawStr = typeof raw === 'string' ? raw : ''
-      const matchedOpt = opts.find(o => o.id === rawStr || o.label === rawStr)
+      const matchedOpt = rawStr ? optByKey.get(rawStr) : undefined
       const bucketKey = matchedOpt ? matchedOpt.id : UNASSIGNED_KEY
       const list = buckets.get(bucketKey) ?? buckets.get(UNASSIGNED_KEY)!
       list.push(row)
@@ -260,8 +265,8 @@ export function DatabaseBoard({
                 onDragOver={(e) => {
                   e.preventDefault()
                   e.dataTransfer.dropEffect = 'move'
-                  setDragOverColKey(col.key)
-                  setDropIndicator(null)
+                  setDragOverColKey(prev => (prev === col.key ? prev : col.key))
+                  setDropIndicator(prev => (prev === null ? prev : null))
                 }}
                 onDragLeave={(e) => {
                   if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
@@ -313,10 +318,14 @@ export function DatabaseBoard({
                           e.preventDefault()
                           e.stopPropagation()
                           e.dataTransfer.dropEffect = 'move'
-                          setDragOverColKey(col.key)
+                          setDragOverColKey(prev => (prev === col.key ? prev : col.key))
                           const rect = e.currentTarget.getBoundingClientRect()
                           const position = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
-                          setDropIndicator({ pageId: row.pageId, position })
+                          setDropIndicator(prev => (
+                            prev?.pageId === row.pageId && prev.position === position
+                              ? prev
+                              : { pageId: row.pageId, position }
+                          ))
                         }}
                         onDrop={(e) => handleCardDrop(e, col, row)}
                         onClick={() => onOpenRow(row.pageId, 'peek')}

@@ -18,6 +18,7 @@ interface ChunkRegistry {
 declare global {
   interface Window {
     __DSH_MY_NOTION_CHUNKS__?: ChunkRegistry
+    __DSH_MY_NOTION_BOOT_CACHE__?: { at: number; data: Record<string, unknown> }
   }
 }
 
@@ -51,8 +52,11 @@ async function fetchChunkHash(): Promise<string> {
     })
     if (!res.ok) return CHUNK_VERSION
     const json = await res.json()
-    if (json?.ok && typeof json.value?.chunkHash === 'string' && json.value.chunkHash) {
-      return json.value.chunkHash
+    if (json?.ok && json.value && typeof json.value === 'object') {
+      window.__DSH_MY_NOTION_BOOT_CACHE__ = { at: Date.now(), data: json.value as Record<string, unknown> }
+      if (typeof json.value.chunkHash === 'string' && json.value.chunkHash) {
+        return json.value.chunkHash
+      }
     }
   } catch {
     // Fall back to package version query.

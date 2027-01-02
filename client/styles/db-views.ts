@@ -494,6 +494,8 @@ export const DB_VIEWS_STYLES = `
   border: 1px solid var(--dsw-alias-line-l1, rgba(0, 0, 0, 0.08));
   box-shadow: var(--mn-shadow-card);
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
   transition: border-color var(--mn-dur-2) var(--mn-ease), box-shadow var(--mn-dur-2) var(--mn-ease), opacity var(--mn-dur-1) var(--mn-ease);
 }
 
@@ -592,6 +594,8 @@ export const DB_VIEWS_STYLES = `
   box-shadow: var(--mn-shadow-card);
   overflow: hidden;
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 220px;
   transition: border-color var(--mn-dur-2) var(--mn-ease), box-shadow var(--mn-dur-2) var(--mn-ease), transform var(--mn-dur-2) var(--mn-ease-out);
 }
 
@@ -674,6 +678,8 @@ export const DB_VIEWS_STYLES = `
   padding: 4px 10px;
   border-radius: 7px;
   cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
   transition: background-color 80ms var(--mn-ease);
 }
 

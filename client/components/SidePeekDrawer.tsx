@@ -67,6 +67,14 @@ export function SidePeekDrawer({
   )
   const [dragging, setDragging] = useState(false)
   const dragStartRef = useRef<{ x: number; w: number } | null>(null)
+  const resizeCleanupRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => () => {
+    if (resizeCleanupRef.current) {
+      resizeCleanupRef.current()
+      resizeCleanupRef.current = null
+    }
+  }, [])
 
   const sortedProps = useMemo(() => {
     if (!database) return []
@@ -91,19 +99,36 @@ export function SidePeekDrawer({
       e.preventDefault()
       dragStartRef.current = { x: e.clientX, w: width }
       setDragging(true)
+      let rafId: number | null = null
+      let latestW = width
 
       const onMove = (ev: MouseEvent) => {
         if (!dragStartRef.current) return
         const delta = dragStartRef.current.x - ev.clientX
-        const next = Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_DRAWER_WIDTH, dragStartRef.current.w + delta))
-        setWidth(next)
+        latestW = Math.min(MAX_DRAWER_WIDTH, Math.max(MIN_DRAWER_WIDTH, dragStartRef.current.w + delta))
+        if (rafId !== null) return
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null
+          setWidth(prev => (prev === latestW ? prev : latestW))
+        })
       }
-      const onUp = () => {
+      const cleanup = () => {
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId)
+          rafId = null
+        }
         dragStartRef.current = null
-        setDragging(false)
         window.removeEventListener('mousemove', onMove)
         window.removeEventListener('mouseup', onUp)
+        if (resizeCleanupRef.current === cleanup) resizeCleanupRef.current = null
       }
+      const onUp = () => {
+        cleanup()
+        setDragging(false)
+        setWidth(latestW)
+      }
+      if (resizeCleanupRef.current) resizeCleanupRef.current()
+      resizeCleanupRef.current = cleanup
       window.addEventListener('mousemove', onMove)
       window.addEventListener('mouseup', onUp)
     },

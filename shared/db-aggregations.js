@@ -174,18 +174,37 @@ function percent(numerator, total) {
  * @param {Record<string, unknown>[]} options
  * @returns {unknown}
  */
-function resolveLabel(value, options) {
-  if (Array.isArray(value)) return value.map(item => resolveLabel(item, options))
+const PLAIN_NUMBER_FORMATTER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
+const CURRENCY_NUMBER_FORMATTER = (() => {
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
+  } catch {
+    return null
+  }
+})()
+
+function buildOptionLabelMap(options) {
+  const map = new Map()
+  if (!Array.isArray(options)) return map
+  for (const option of options) {
+    if (!option || typeof option.label !== 'string') continue
+    if (option.id !== undefined && !map.has(option.id)) map.set(option.id, option.label)
+    if (!map.has(option.label)) map.set(option.label, option.label)
+  }
+  return map
+}
+
+function resolveLabel(value, optionMap) {
+  if (Array.isArray(value)) return value.map(item => resolveLabel(item, optionMap))
   if (value === null || value === undefined) return value
   if (typeof value === 'object') {
     const obj = /** @type {Record<string, unknown>} */ (value)
     if (typeof obj.label === 'string') return obj.label
-    if (typeof obj.id === 'string') return resolveLabel(obj.id, options)
+    if (typeof obj.id === 'string') return resolveLabel(obj.id, optionMap)
     return value
   }
-  if (!Array.isArray(options) || options.length === 0) return value
-  const match = options.find(option => option && (option.id === value || option.label === value))
-  return match && typeof match.label === 'string' ? match.label : value
+  if (!optionMap || optionMap.size === 0) return value
+  return optionMap.has(value) ? optionMap.get(value) : value
 }
 
 /**
@@ -198,17 +217,20 @@ function formatNumber(value, format) {
   if (!Number.isFinite(value)) return ''
   if (format === 'percent') return `${Number((value * 100).toFixed(2))}%`
   if (format === 'currency') {
-    try {
-      return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency: 'USD',
-        maximumFractionDigits: 2,
-      }).format(value)
-    } catch {
-      return `$${value.toFixed(2)}`
-    }
+    return CURRENCY_NUMBER_FORMATTER ? CURRENCY_NUMBER_FORMATTER.format(value) : `$${value.toFixed(2)}`
   }
-  return new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(value)
+  return PLAIN_NUMBER_FORMATTER.format(value)
+}
+
+function arrayMinMax(numbers) {
+  let min = numbers[0]
+  let max = numbers[0]
+  for (let i = 1; i < numbers.length; i += 1) {
+    const n = numbers[i]
+    if (n < min) min = n
+    if (n > max) max = n
+  }
+  return { min, max }
 }
 
 /**
@@ -256,13 +278,13 @@ export function computeColumnAggregation(propDef, rows, aggregation) {
   }
 
   if (aggregation === 'count_unique') {
-    const displayLeaves = leaves.map(leaf => {
-      if (type === 'select' || type === 'multi_select' || type === 'status') {
-        return resolveLabel(leaf, options)
-      }
-      return leaf
-    })
-    const unique = new Set(displayLeaves.map(stableKey))
+    const useLabels = type === 'select' || type === 'multi_select' || type === 'status'
+    const optionMap = useLabels ? buildOptionLabelMap(options) : null
+    const unique = new Set()
+    for (const leaf of leaves) {
+      const display = optionMap ? resolveLabel(leaf, optionMap) : leaf
+      unique.add(stableKey(display))
+    }
     const value = unique.size
     return { value, formatted: String(value) }
   }
@@ -331,17 +353,16 @@ export function computeColumnAggregation(propDef, rows, aggregation) {
       return { value, formatted: formatNumber(value, propDef?.numberFormat) }
     }
 
+    const { min, max } = arrayMinMax(numbers)
     if (aggregation === 'min') {
-      const value = Math.min(...numbers)
-      return { value, formatted: formatNumber(value, propDef?.numberFormat) }
+      return { value: min, formatted: formatNumber(min, propDef?.numberFormat) }
     }
 
     if (aggregation === 'max') {
-      const value = Math.max(...numbers)
-      return { value, formatted: formatNumber(value, propDef?.numberFormat) }
+      return { value: max, formatted: formatNumber(max, propDef?.numberFormat) }
     }
 
-    const value = Math.max(...numbers) - Math.min(...numbers)
+    const value = max - min
     return { value, formatted: formatNumber(value, propDef?.numberFormat) }
   }
 

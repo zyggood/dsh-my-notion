@@ -44,7 +44,9 @@ export function QuickSwitcher(props: QuickSwitcherProps): JSX.Element {
         .catch(() => {
           // Ignore aborted / transient failures while typing.
         })
-        .finally(() => setLoading(false))
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false)
+        })
     }, query ? 120 : 0)
 
     return () => {
