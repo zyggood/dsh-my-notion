@@ -544,26 +544,40 @@ export function createPageLinkExtension(onNavigate: (pageId: string) => void) {
 
     addNodeView() {
       return ({ node }) => {
+        let currentPageId = String(node.attrs.pageId || '')
         const span = document.createElement('span')
         span.dataset.type = 'page-link'
-        span.dataset.pageId = String(node.attrs.pageId || '')
+        span.dataset.pageId = currentPageId
         span.dataset.title = String(node.attrs.title || 'Untitled')
         span.className = 'mn-page-link'
+        span.style.cursor = 'pointer'
         span.contentEditable = 'false'
         span.textContent = `📄 ${node.attrs.title || 'Untitled'}`
+
+        span.addEventListener('mousedown', (event) => {
+          if (event.button === 0) {
+            event.preventDefault()
+            event.stopPropagation()
+          }
+        })
 
         span.addEventListener('click', (event) => {
           event.preventDefault()
           event.stopPropagation()
-          const targetId = String(node.attrs.pageId || '')
-          if (targetId) onNavigate(targetId)
+          if (currentPageId) onNavigate(currentPageId)
         })
 
         return {
           dom: span,
+          stopEvent(event) {
+            if (event.type === 'click') return true
+            if (event instanceof MouseEvent && event.type === 'mousedown' && event.button === 0) return true
+            return false
+          },
           update(updatedNode) {
             if (updatedNode.type.name !== 'pageLink') return false
-            span.dataset.pageId = String(updatedNode.attrs.pageId || '')
+            currentPageId = String(updatedNode.attrs.pageId || '')
+            span.dataset.pageId = currentPageId
             span.dataset.title = String(updatedNode.attrs.title || 'Untitled')
             span.textContent = `📄 ${updatedNode.attrs.title || 'Untitled'}`
             return true
@@ -595,6 +609,11 @@ export const ResizableImage = Image.extend({
         default: null,
         parseHTML: el => el.getAttribute('data-href') || null,
         renderHTML: attrs => (attrs.href ? { 'data-href': attrs.href } : {}),
+      },
+      obsidianEmbed: {
+        default: null,
+        parseHTML: el => el.getAttribute('data-obsidian-embed') || null,
+        renderHTML: attrs => (attrs.obsidianEmbed ? { 'data-obsidian-embed': attrs.obsidianEmbed } : {}),
       },
     }
   },

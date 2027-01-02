@@ -236,6 +236,9 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const spaceIdRef = useRef(page.spaceId)
   const lastKnownHashRef = useRef<string | null>(page.localHash ?? null)
   const editorModeRef = useRef<EditorMode>(editorMode)
+  const rawMarkdownRef = useRef<string>(rawMarkdown)
+  const rawEditSeqRef = useRef(0)
+  const inFlightSaveRef = useRef<Promise<void> | null>(null)
   const splitPreviewTimerRef = useRef<number | null>(null)
   const savingRef = useRef(false)
   const isComposingRef = useRef(false)
@@ -292,61 +295,86 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       window.clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
     }
-    const targetId = overridePageId || pageIdRef.current
-    const patch = { ...pendingPatchRef.current }
-    if (Object.keys(patch).length === 0) return
-    pendingPatchRef.current = {}
-    savingRef.current = true
-    setSaveStatus('saving')
+    if (inFlightSaveRef.current) {
+      await inFlightSaveRef.current
+    }
+
+    const runSaveLoop = async () => {
+      const targetId = overridePageId || pageIdRef.current
+      while (Object.keys(pendingPatchRef.current).length > 0) {
+        const patch = { ...pendingPatchRef.current }
+        pendingPatchRef.current = {}
+        const seqAtStart = rawEditSeqRef.current
+        savingRef.current = true
+        setSaveStatus('saving')
+        try {
+          const payload = {
+            id: targetId,
+            ...patch,
+            ...(isLocalRef.current && lastKnownHashRef.current && !opts?.force
+              ? { expectedHash: lastKnownHashRef.current }
+              : {}),
+            ...(opts?.force ? { force: true } : {}),
+          }
+          const res = await notionApi.savePageEnvelope(payload)
+          if (!res.ok) {
+            pendingPatchRef.current = { ...patch, ...pendingPatchRef.current }
+            if (res.error.code === 'conflict' && pageIdRef.current === targetId) {
+              setExternalConflict({
+                diskHash: res.error.diskHash || '',
+                diskMarkdown: res.error.diskMarkdown,
+                diskMtimeMs: res.error.diskMtimeMs,
+              })
+            }
+            if (pageIdRef.current === targetId) {
+              setSaveStatus('error')
+            }
+            return
+          }
+          const saved = res.value
+          const nextId = saved.page.id
+          if (pageIdRef.current === targetId) {
+            if (nextId !== targetId) {
+              pageIdRef.current = nextId
+            }
+            if (saved.page.localHash) {
+              lastKnownHashRef.current = saved.page.localHash
+            }
+            if (
+              typeof saved.page.rawMarkdown === 'string'
+              && rawEditSeqRef.current === seqAtStart
+              && !('rawMarkdown' in pendingPatchRef.current)
+            ) {
+              rawMarkdownRef.current = saved.page.rawMarkdown
+              setRawMarkdown(saved.page.rawMarkdown)
+            }
+            setExternalConflict(null)
+            setBacklinks(saved.backlinks)
+            setSaveStatus(Object.keys(pendingPatchRef.current).length > 0 ? 'dirty' : 'saved')
+          }
+          onPageSavedRef.current(saved.page, saved.backlinks)
+          if (pageIdRef.current !== nextId && pageIdRef.current !== targetId) return
+        } catch {
+          // Restore patch so user can retry on next edit.
+          pendingPatchRef.current = { ...patch, ...pendingPatchRef.current }
+          if (pageIdRef.current === targetId) {
+            setSaveStatus('error')
+          }
+          return
+        } finally {
+          savingRef.current = false
+        }
+      }
+    }
+
+    const promise = runSaveLoop()
+    inFlightSaveRef.current = promise
     try {
-      const payload = {
-        id: targetId,
-        ...patch,
-        ...(isLocalRef.current && lastKnownHashRef.current && !opts?.force
-          ? { expectedHash: lastKnownHashRef.current }
-          : {}),
-        ...(opts?.force ? { force: true } : {}),
-      }
-      const res = await notionApi.savePageEnvelope(payload)
-      if (!res.ok) {
-        pendingPatchRef.current = { ...patch, ...pendingPatchRef.current }
-        if (res.error.code === 'conflict' && pageIdRef.current === targetId) {
-          setExternalConflict({
-            diskHash: res.error.diskHash || '',
-            diskMarkdown: res.error.diskMarkdown,
-            diskMtimeMs: res.error.diskMtimeMs,
-          })
-        }
-        if (pageIdRef.current === targetId) {
-          setSaveStatus('error')
-        }
-        return
-      }
-      const saved = res.value
-      const nextId = saved.page.id
-      if (pageIdRef.current === targetId) {
-        if (nextId !== targetId) {
-          pageIdRef.current = nextId
-        }
-        if (saved.page.localHash) {
-          lastKnownHashRef.current = saved.page.localHash
-        }
-        if (typeof saved.page.rawMarkdown === 'string' && !('rawMarkdown' in pendingPatchRef.current)) {
-          setRawMarkdown(saved.page.rawMarkdown)
-        }
-        setExternalConflict(null)
-        setBacklinks(saved.backlinks)
-        setSaveStatus(Object.keys(pendingPatchRef.current).length > 0 ? 'dirty' : 'saved')
-      }
-      onPageSavedRef.current(saved.page, saved.backlinks)
-    } catch {
-      // Restore patch so user can retry on next edit.
-      pendingPatchRef.current = { ...patch, ...pendingPatchRef.current }
-      if (pageIdRef.current === targetId) {
-        setSaveStatus('error')
-      }
+      await promise
     } finally {
-      savingRef.current = false
+      if (inFlightSaveRef.current === promise) {
+        inFlightSaveRef.current = null
+      }
     }
   }, [])
 
@@ -601,6 +629,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       },
     },
     onUpdate: ({ editor: ed }) => {
+      if (editorModeRef.current !== 'rich') return
       scheduleSave({ contentJson: ed.getJSON() })
 
       const detected = detectTrigger(ed)
@@ -722,6 +751,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       void flushSave(pageIdRef.current)
       pageIdRef.current = page.id
       lastKnownHashRef.current = page.localHash ?? null
+      rawEditSeqRef.current += 1
       pendingPatchRef.current = {}
       setTitle(page.title)
       setIcon(page.icon)
@@ -729,6 +759,7 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       setIsFavorite(page.isFavorite)
       setIsFullWidth(page.isFullWidth)
       setIsLocked(Boolean(page.isLocked))
+      rawMarkdownRef.current = page.rawMarkdown ?? ''
       setRawMarkdown(page.rawMarkdown ?? '')
       setExternalConflict(null)
       setFrontmatterOpen(false)
@@ -747,7 +778,10 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
       if (!isLocalMarkdown && (editorModeRef.current === 'source' || editorModeRef.current === 'split')) {
         void notionApi.exportMarkdown(page.id)
           .then((res) => {
-            if (pageIdRef.current === page.id) setRawMarkdown(res.markdown)
+            if (pageIdRef.current === page.id) {
+              rawMarkdownRef.current = res.markdown
+              setRawMarkdown(res.markdown)
+            }
           })
           .catch(() => {})
       }
@@ -836,6 +870,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         saveTimerRef.current = null
       }
       lastKnownHashRef.current = fresh.page.localHash ?? null
+      rawEditSeqRef.current += 1
+      rawMarkdownRef.current = fresh.page.rawMarkdown ?? ''
       setRawMarkdown(fresh.page.rawMarkdown ?? '')
       setTitle(fresh.page.title)
       setBacklinks(fresh.backlinks)
@@ -861,48 +897,60 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   const handleChangeEditorMode = useCallback(async (nextMode: EditorMode) => {
     const prevMode = editorModeRef.current
     if (nextMode === prevMode) return
-    if (Object.keys(pendingPatchRef.current).length > 0) {
-      await flushSave(pageIdRef.current)
+    if (splitPreviewTimerRef.current !== null) {
+      window.clearTimeout(splitPreviewTimerRef.current)
+      splitPreviewTimerRef.current = null
     }
+    await flushSave(pageIdRef.current)
     if (nextMode === 'source' || nextMode === 'split') {
       if (prevMode === 'rich') {
         if (isLocalRef.current) {
           try {
             const fresh = await notionApi.getPage(pageIdRef.current)
             lastKnownHashRef.current = fresh.page.localHash ?? lastKnownHashRef.current
-            setRawMarkdown(fresh.page.rawMarkdown ?? '')
+            rawMarkdownRef.current = fresh.page.rawMarkdown ?? ''
+            setRawMarkdown(rawMarkdownRef.current)
+            if (nextMode === 'split' && editor) {
+              editor.commands.setContent(fresh.page.contentJson, false)
+              recomputeWordStats(editor)
+            }
           } catch {
             // Keep existing rawMarkdown.
           }
         } else {
           try {
             const exported = await notionApi.exportMarkdown(pageIdRef.current)
+            rawMarkdownRef.current = exported.markdown
             setRawMarkdown(exported.markdown)
           } catch {
             onToastRef.current(tRef.current('common.error'))
           }
         }
+      } else if (prevMode === 'source' && nextMode === 'split') {
+        // Immediately mirror the latest Source text in the Split live preview.
+        applyRawToEditor(rawMarkdownRef.current)
       }
     } else if (nextMode === 'rich' && (prevMode === 'source' || prevMode === 'split')) {
       if (isLocalRef.current) {
         try {
           const fresh = await notionApi.getPage(pageIdRef.current)
           lastKnownHashRef.current = fresh.page.localHash ?? lastKnownHashRef.current
-          setRawMarkdown(fresh.page.rawMarkdown ?? '')
+          rawMarkdownRef.current = fresh.page.rawMarkdown ?? ''
+          setRawMarkdown(rawMarkdownRef.current)
           if (editor) {
             editor.commands.setContent(fresh.page.contentJson, false)
             recomputeWordStats(editor)
           }
         } catch {
-          applyRawToEditor(rawMarkdown)
+          applyRawToEditor(rawMarkdownRef.current)
         }
       } else {
-        applyRawToEditor(rawMarkdown)
+        applyRawToEditor(rawMarkdownRef.current)
       }
     }
     setEditorMode(nextMode)
     writeEditorMode(nextMode)
-  }, [flushSave, editor, applyRawToEditor, rawMarkdown])
+  }, [flushSave, editor, applyRawToEditor, recomputeWordStats])
 
   // Keyboard shortcut: Cmd/Ctrl+Shift+M cycles Rich -> Source -> Split -> Rich.
   useEffect(() => {
@@ -932,9 +980,11 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
         if (st.hash === lastKnownHashRef.current) return
         if (Object.keys(pendingPatchRef.current).length === 0 && !savingRef.current) {
           const fresh = await notionApi.getPage(targetId)
-          if (pageIdRef.current !== targetId || Object.keys(pendingPatchRef.current).length > 0) return
+          if (pageIdRef.current !== targetId || Object.keys(pendingPatchRef.current).length > 0 || savingRef.current) return
           lastKnownHashRef.current = fresh.page.localHash ?? st.hash
-          setRawMarkdown(fresh.page.rawMarkdown ?? '')
+          rawEditSeqRef.current += 1
+          rawMarkdownRef.current = fresh.page.rawMarkdown ?? ''
+          setRawMarkdown(rawMarkdownRef.current)
           setBacklinks(fresh.backlinks)
           if (editor) {
             editor.commands.setContent(fresh.page.contentJson, false)
@@ -964,6 +1014,8 @@ export function NotionEditor(props: NotionEditorProps): JSX.Element {
   }, [isLocalMarkdown, hideTopbar, editor])
 
   const handleSourceChange = useCallback((nextVal: string) => {
+    rawEditSeqRef.current += 1
+    rawMarkdownRef.current = nextVal
     setRawMarkdown(nextVal)
     if (isLocalRef.current) {
       scheduleSave({ rawMarkdown: nextVal })

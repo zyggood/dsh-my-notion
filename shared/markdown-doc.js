@@ -360,7 +360,7 @@ function registerFootnoteUsage(ctx, id) {
 
 const OBSIDIAN_IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|svg|bmp|avif)$/i
 
-function resolveImgNode(src, alt, title, ctx, href = '') {
+function resolveImgNode(src, alt, title, ctx, href = '', obsidianEmbed = null) {
   let finalSrc = src
   if (ctx?.resolveImage && src) {
     const resolved = ctx.resolveImage(src, alt ?? '')
@@ -369,6 +369,9 @@ function resolveImgNode(src, alt, title, ctx, href = '') {
   const attrs = { src: finalSrc, alt: alt ?? '' }
   if (title) attrs.title = title
   if (href) attrs.href = href
+  if (typeof obsidianEmbed === 'string' && obsidianEmbed.trim()) {
+    attrs.obsidianEmbed = obsidianEmbed.trim()
+  }
   return { type: 'image', attrs }
 }
 
@@ -519,7 +522,7 @@ function parseInline(text, ctx) {
           if (OBSIDIAN_IMAGE_EXT_RE.test(targetPath)) {
             const alt = (obsImg[2] ?? '').trim() || targetPath
             flushBuffer()
-            nodes.push(resolveImgNode(targetPath, alt, null, ctx))
+            nodes.push(resolveImgNode(targetPath, alt, null, ctx, '', obsImg[0]))
             i += obsImg[0].length
             continue
           }
@@ -1469,7 +1472,7 @@ function parseBlocks(lines, ctx) {
     if (obsImageMatch && OBSIDIAN_IMAGE_EXT_RE.test(obsImageMatch[1].trim())) {
       const targetPath = obsImageMatch[1].trim()
       const alt = (obsImageMatch[2] ?? '').trim() || targetPath
-      content.push(resolveImgNode(targetPath, alt, null, ctx))
+      content.push(resolveImgNode(targetPath, alt, null, ctx, '', obsImageMatch[0].trim()))
       i += 1
       continue
     }

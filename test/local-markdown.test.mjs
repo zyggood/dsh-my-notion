@@ -192,7 +192,7 @@ describe('Local Markdown folder spaces — scanning, reading & round-trip fideli
     assert.ok(nodes.includes('"type":"image"'))
     assert.ok(nodes.includes('/api/dsh-my-notion/local-asset?spaceId='))
 
-    // Rich mode save preserves BOM, CRLF, and YAML frontmatter verbatim!
+    // Rich mode save preserves BOM, CRLF, YAML frontmatter, AND Obsidian ![[...]] embeds verbatim!
     const richUpdate = service.savePage({
       id: targetId,
       contentJson: {
@@ -204,6 +204,14 @@ describe('Local Markdown folder spaces — scanning, reading & round-trip fideli
             attrs: {
               src: `/api/dsh-my-notion/local-asset?spaceId=${encodeURIComponent(space.id)}&path=${encodeURIComponent('assets/pic.png')}`,
               alt: 'Diagram',
+              obsidianEmbed: '![[pic.png|Diagram]]',
+            },
+          },
+          {
+            type: 'image',
+            attrs: {
+              src: `/api/dsh-my-notion/local-asset?spaceId=${encodeURIComponent(space.id)}&path=${encodeURIComponent('assets/pic.png')}`,
+              alt: 'Relative',
             },
           },
         ],
@@ -213,7 +221,8 @@ describe('Local Markdown folder spaces — scanning, reading & round-trip fideli
     const onDisk = readFileSync(path.join(vaultDir, 'Target.md'), 'utf8')
     assert.ok(onDisk.startsWith('\uFEFF---\r\ntitle: Target\r\ntags: [a, b]\r\n---\r\n'))
     assert.ok(onDisk.includes('Updated body'))
-    assert.ok(onDisk.includes('![Diagram](./assets/pic.png)'))
+    assert.ok(onDisk.includes('![[pic.png|Diagram]]'))
+    assert.ok(onDisk.includes('![Relative](./assets/pic.png)'))
     assert.ok(!onDisk.includes('/api/dsh-my-notion/local-asset'))
 
     // Source mode writes byte-for-byte with zero reformatting.
@@ -223,13 +232,17 @@ describe('Local Markdown folder spaces — scanning, reading & round-trip fideli
     assert.equal(readFileSync(path.join(vaultDir, 'Source.md'), 'utf8'), rawExact)
   })
 
-  it('serializes fileAttachment cleanly and parses Obsidian image embeds in shared/markdown-doc.js', () => {
+  it('serializes fileAttachment cleanly and preserves obsidianEmbed on parse in shared/markdown-doc.js', () => {
     const doc = markdownToDoc('![[diagram.png|My Diagram]]\n', {
       resolveImage: (src) => `/local/${src}`,
     })
     assert.equal(doc.content[0].type, 'image')
     assert.equal(doc.content[0].attrs.src, '/local/diagram.png')
     assert.equal(doc.content[0].attrs.alt, 'My Diagram')
+    assert.equal(doc.content[0].attrs.obsidianEmbed, '![[diagram.png|My Diagram]]')
+
+    const rt = docToMarkdown(doc)
+    assert.equal(rt, '![[diagram.png|My Diagram]]\n')
 
     const md = docToMarkdown({
       type: 'doc',
